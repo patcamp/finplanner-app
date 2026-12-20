@@ -1,17 +1,16 @@
-import {
-  portfolioValue,
-  primaryMember,
-  retirementSpending,
-} from '../data/defaults'
-import type { Assumptions, Plan } from '../types/plan'
+import { primaryMember, retirementSpending } from '../data/defaults'
+import type { Assumptions, Plan, Scenario } from '../types/plan'
 import type {
   ConfidenceBandPoint,
   KeyDriver,
   ResultSummary,
   TrajectoryPoint,
 } from '../types/result'
+import { annualCashFlow } from './cashflow'
 import { percentile, sortedCopy } from './percentiles'
 import { createRng, drawNormal } from './rng'
+import { applyScenario, buildBehavioralDelta } from './scenarios'
+import { sumBuckets, withdrawFromPortfolio } from './withdrawals'
 
 export const DEFAULT_TRIALS = 400
 export const DEFAULT_SEED = 20261220
@@ -22,6 +21,7 @@ export interface SimulationOptions {
 }
 
 interface ResolvedInputs {
+  plan: Plan
   currentAge: number
   retirementAge: number
   longevityAge: number
@@ -29,7 +29,6 @@ interface ResolvedInputs {
   annualSavings: number
   retirementSpending: number
   assumptions: Assumptions
-  incomeStreams: Plan['income_streams']
 }
 
 interface PathResult {
@@ -51,51 +50,60 @@ export function resolveInputs(plan: Plan): ResolvedInputs {
   )
 
   return {
+    plan,
     currentAge,
     retirementAge: Math.max(retirementAge, currentAge),
     longevityAge: Math.max(longevityAge, currentAge + 1),
-    startingPortfolio: Math.max(0, portfolioValue(plan)),
+    startingPortfolio: Math.max(0, sumBuckets(plan.asset_buckets)),
     annualSavings: Math.max(0, plan.annual_savings),
     retirementSpending: Math.max(0, retirementSpending(plan)),
     assumptions: cloneAssumptions(plan.assumptions),
-    incomeStreams: plan.income_streams,
   }
 }
 
-function realIncome(inputs: ResolvedInputs, age: number, yearIndex: number): number {
-  const inflation = inputs.assumptions.inflation
-  return inputs.incomeStreams.reduce((sum, stream) => {
-    if (age < stream.start_age) return sum
-    if (stream.inflation_adjusted) return sum + stream.annual_amount
-    const deflator = (1 + inflation) ** yearIndex
-    return sum + stream.annual_amount / deflator
-  }, 0)
-}
-
-/**
- * Cash flow for the year that begins at `age`.
- * Working years add savings. Retirement years withdraw the spending goal.
- * Savings are entered as a fixed nominal amount, so their real value falls
- * when inflation is higher. Spending is inflation-adjusted and stays constant
- * in today's dollars.
- */
 function realCashFlow(inputs: ResolvedInputs, age: number, yearIndex: number): number {
-  const income = realIncome(inputs, age, yearIndex)
-  if (age < inputs.retirementAge) {
-    const realSavings =
-      inputs.annualSavings / (1 + inputs.assumptions.inflation) ** yearIndex
-    return income + realSavings
-  }
-  return income - inputs.retirementSpending
+  return annualCashFlow(
+    {
+      plan: inputs.plan,
+      currentAge: inputs.currentAge,
+      retirementAge: inputs.retirementAge,
+      longevityAge: inputs.longevityAge,
+      annualSavings: inputs.annualSavings,
+      inflation: inputs.assumptions.inflation,
+    },
+    age,
+    yearIndex,
+  )
 }
 
 function stepPortfolio(
+  inputs: ResolvedInputs,
   portfolio: number,
   annualReturn: number,
   cashFlow: number,
 ): number {
   const grown = portfolio * Math.max(0, 1 + annualReturn)
-  return Math.max(0, grown + cashFlow)
+  if (cashFlow >= 0) return grown + cashFlow
+  return withdrawFromPortfolio(grown, -cashFlow, inputs.plan.asset_buckets)
+}
+
+function startingPortfolioAfterStress(inputs: ResolvedInputs): number {
+  if (!inputs.assumptions.sequence_stress_enabled) return inputs.startingPortfolio
+  const drawdown = inputs.assumptions.sequence_stress_drawdown ?? 0
+  return Math.max(0, inputs.startingPortfolio * (1 - drawdown))
+}
+
+function returnForYear(
+  inputs: ResolvedInputs,
+  yearIndex: number,
+  marketReturn: number,
+): number {
+  if (!inputs.assumptions.sequence_stress_enabled) return marketReturn
+  const stressYears = inputs.assumptions.sequence_stress_years ?? 0
+  if (yearIndex < stressYears) {
+    return inputs.assumptions.sequence_stress_return ?? 0
+  }
+  return marketReturn
 }
 
 function projectPath(
@@ -103,15 +111,17 @@ function projectPath(
   nextReturn: () => number,
 ): PathResult {
   const years = inputs.longevityAge - inputs.currentAge
-  const values = [inputs.startingPortfolio]
-  let portfolio = inputs.startingPortfolio
+  const openingPortfolio = startingPortfolioAfterStress(inputs)
+  const values = [openingPortfolio]
+  let portfolio = openingPortfolio
   let depleted = portfolio <= 0
   let depletionAge: number | null = depleted ? inputs.currentAge : null
 
   for (let yearIndex = 0; yearIndex < years; yearIndex += 1) {
     const age = inputs.currentAge + yearIndex
     const cashFlow = depleted ? 0 : realCashFlow(inputs, age, yearIndex)
-    portfolio = depleted ? 0 : stepPortfolio(portfolio, nextReturn(), cashFlow)
+    const annualReturn = returnForYear(inputs, yearIndex, nextReturn())
+    portfolio = depleted ? 0 : stepPortfolio(inputs, portfolio, annualReturn, cashFlow)
     values.push(portfolio)
     if (!depleted && portfolio <= 0) {
       depleted = true
@@ -440,4 +450,21 @@ export function simulatePlan(
 export function deterministicEndingValue(plan: Plan): number {
   const inputs = resolveInputs(plan)
   return buildDeterministicPath(inputs).values.at(-1) ?? 0
+}
+
+/** Same engine for base, what-if, and behavioral scenarios. */
+export function simulateScenario(
+  plan: Plan,
+  scenario: Scenario,
+  options: SimulationOptions = {},
+): ResultSummary {
+  const applied = applyScenario(plan, scenario)
+  const result = simulatePlan(applied, options)
+  if (scenario.type !== 'behavioral') return result
+
+  const base = simulatePlan(plan, options)
+  return {
+    ...result,
+    behavioral_delta: buildBehavioralDelta(scenario, base, result),
+  }
 }

@@ -26,13 +26,24 @@ export interface KeyDriver {
   explanation: string
 }
 
+export interface BehavioralDelta {
+  scenario_name: string
+  base_range_low: number
+  base_range_high: number
+  scenario_range_low: number
+  scenario_range_high: number
+  median_ending_delta: number
+  success_rate_delta: number
+  summary: string
+}
+
 export interface ResultSummary {
   primary_outcome: string
   success_range: string
   trajectory: TrajectoryPoint[]
   confidence_band: ConfidenceBandPoint[]
   key_drivers: KeyDriver[]
-  behavioral_delta: null
+  behavioral_delta: BehavioralDelta | null
   assumption_snapshot: Assumptions
   median_ending_value: number
   mean_ending_value: number

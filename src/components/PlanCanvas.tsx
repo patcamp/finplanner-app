@@ -1,4 +1,5 @@
 import {
+  FIRM_DEFAULT_ASSUMPTIONS,
   portfolioValue,
   primaryMember,
   retirementSpending,
@@ -13,18 +14,35 @@ import {
   setRetirementAge,
   setRetirementSpending,
 } from '../state/planUpdates'
-import type { Plan } from '../types/plan'
+import type { Plan, Scenario } from '../types/plan'
 import type { ResultSummary } from '../types/result'
+import { BehavioralCompare } from './BehavioralCompare'
 import { FanChart } from './FanChart'
+import { GoalsAndBuckets } from './GoalsAndBuckets'
+import { ScenarioBar } from './ScenarioBar'
 import { SliderField } from './SliderField'
 
 interface PlanCanvasProps {
   plan: Plan
   result: ResultSummary
+  scenarios: Scenario[]
+  activeScenarioId: string
   onPlanChange: (plan: Plan) => void
+  onScenarioChange: (scenarioId: string) => void
+  onMeetingMode: () => void
+  onPrint: () => void
 }
 
-export function PlanCanvas({ plan, result, onPlanChange }: PlanCanvasProps) {
+export function PlanCanvas({
+  plan,
+  result,
+  scenarios,
+  activeScenarioId,
+  onPlanChange,
+  onScenarioChange,
+  onMeetingMode,
+  onPrint,
+}: PlanCanvasProps) {
   const member = primaryMember(plan)
   const currentAge = member.current_age
   const retirementAge = member.retirement_age ?? 65
@@ -32,6 +50,8 @@ export function PlanCanvas({ plan, result, onPlanChange }: PlanCanvasProps) {
   const spending = retirementSpending(plan)
   const goal = plan.goals.find((item) => item.type === 'retirement_spending')
   const snapshot = result.assumption_snapshot
+  const activeScenario =
+    scenarios.find((scenario) => scenario.id === activeScenarioId) ?? scenarios[0]
 
   return (
     <div className="canvas">
@@ -40,15 +60,33 @@ export function PlanCanvas({ plan, result, onPlanChange }: PlanCanvasProps) {
           <p className="eyebrow">Goals-first planning</p>
           <h1>Plan Canvas</h1>
           <p className="lede">
-            {plan.household.primary_client_name}: {goal?.name ?? 'Retirement goal'}.
-            Adjust the plan and the range updates immediately.
+            {plan.household.primary_client_name}: {goal?.name ?? 'Retirement lifestyle'}.
+            The figures below are a range in today&apos;s dollars, based on the
+            assumptions beside them.
           </p>
         </div>
-        <p className="canvas__phase">Base plan</p>
+        <div className="header-actions no-print">
+          <button type="button" className="text-button" onClick={onPrint}>
+            Print summary
+          </button>
+          <button type="button" className="solid-button" onClick={onMeetingMode}>
+            Meeting Mode
+          </button>
+        </div>
       </header>
 
+      <ScenarioBar
+        scenarios={scenarios}
+        activeScenarioId={activeScenarioId}
+        onSelect={onScenarioChange}
+      />
+
+      {result.behavioral_delta ? (
+        <BehavioralCompare delta={result.behavioral_delta} />
+      ) : null}
+
       <div className="canvas__grid">
-        <section className="panel" aria-labelledby="inputs-heading">
+        <section className="panel no-print" aria-labelledby="inputs-heading">
           <h2 id="inputs-heading">Current plan</h2>
           <SliderField
             id="age"
@@ -68,7 +106,7 @@ export function PlanCanvas({ plan, result, onPlanChange }: PlanCanvasProps) {
             max={Math.max(75, currentAge)}
             step={1}
             displayValue={String(retirementAge)}
-            hint="Savings continue until this age. Spending withdrawals begin after it."
+            hint="Savings continue until this age. Retirement withdrawals begin then."
             onChange={(value) => onPlanChange(setRetirementAge(plan, value))}
           />
           <SliderField
@@ -89,7 +127,7 @@ export function PlanCanvas({ plan, result, onPlanChange }: PlanCanvasProps) {
             max={150000}
             step={1000}
             displayValue={formatMoneyExact(plan.annual_savings)}
-            hint="Entered as a fixed yearly amount. It does not automatically rise with inflation."
+            hint="Held at the entered yearly amount. It does not automatically rise with inflation."
             onChange={(value) => onPlanChange(setAnnualSavings(plan, value))}
           />
           <SliderField
@@ -106,6 +144,7 @@ export function PlanCanvas({ plan, result, onPlanChange }: PlanCanvasProps) {
         </section>
 
         <section className="panel panel--outcome" aria-labelledby="outcome-heading">
+          <p className="eyebrow">{activeScenario?.name ?? 'Base plan'}</p>
           <h2 id="outcome-heading">Outcome range</h2>
           <p className="outcome-range">
             {formatMoney(result.ending_range_low)}
@@ -113,7 +152,7 @@ export function PlanCanvas({ plan, result, onPlanChange }: PlanCanvasProps) {
             {formatMoney(result.ending_range_high)}
           </p>
           <p className="outcome-caption">
-            Ending portfolio, middle half of {result.trials} trials, today's dollars
+            Ending portfolio, middle half of {result.trials} paths, today&apos;s dollars
           </p>
           <p className="outcome-primary">{result.primary_outcome}</p>
           <p className="outcome-support">{result.success_range}</p>
@@ -130,7 +169,7 @@ export function PlanCanvas({ plan, result, onPlanChange }: PlanCanvasProps) {
           </dl>
         </section>
 
-        <section className="panel" aria-labelledby="assumptions-heading">
+        <section className="panel no-print" aria-labelledby="assumptions-heading">
           <div className="panel__heading-row">
             <h2 id="assumptions-heading">Assumptions</h2>
             <button
@@ -189,14 +228,22 @@ export function PlanCanvas({ plan, result, onPlanChange }: PlanCanvasProps) {
               onPlanChange(setAssumption(plan, 'longevity_default', value))
             }
           />
-          <p className="assumption-note">{plan.assumptions.notes}</p>
+          <p className="assumption-note">
+            Firm standard: {formatPercent(FIRM_DEFAULT_ASSUMPTIONS.real_return)} real
+            return, {formatPercent(FIRM_DEFAULT_ASSUMPTIONS.volatility)} volatility,{' '}
+            {formatPercent(FIRM_DEFAULT_ASSUMPTIONS.inflation)} inflation, age{' '}
+            {FIRM_DEFAULT_ASSUMPTIONS.longevity_default}.
+          </p>
         </section>
       </div>
 
+      <GoalsAndBuckets plan={plan} onPlanChange={onPlanChange} />
+
       <section className="panel panel--drivers" aria-labelledby="drivers-heading">
-        <h2 id="drivers-heading">Key drivers</h2>
+        <h2 id="drivers-heading">What is driving this range</h2>
         <p className="lede">
-          Ranked by how much a modest change moves the median ending value.
+          These are the assumptions that move the median ending value the most
+          when they change a little.
         </p>
         <ol className="driver-list">
           {result.key_drivers.map((driver) => (
@@ -232,7 +279,7 @@ export function PlanCanvas({ plan, result, onPlanChange }: PlanCanvasProps) {
             <dd>Age {snapshot.longevity_default}</dd>
           </div>
           <div>
-            <dt>Trials</dt>
+            <dt>Paths</dt>
             <dd>{result.trials}</dd>
           </div>
           <div>
@@ -240,6 +287,13 @@ export function PlanCanvas({ plan, result, onPlanChange }: PlanCanvasProps) {
             <dd>{snapshot.firm_default_flag ? 'Yes' : 'Plan override'}</dd>
           </div>
         </dl>
+        {snapshot.sequence_stress_enabled ? (
+          <p className="assumption-note">
+            Sequence stress is on: a{' '}
+            {formatPercent(snapshot.sequence_stress_drawdown ?? 0)} decline, then{' '}
+            {snapshot.sequence_stress_years ?? 0} year in cash.
+          </p>
+        ) : null}
         <p className="assumption-note">{snapshot.notes}</p>
       </section>
     </div>

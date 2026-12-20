@@ -1,4 +1,5 @@
 import type { Assumptions, Plan } from '../types/plan'
+import { DEFAULT_SCENARIOS } from './scenarios'
 
 export const FIRM_DEFAULT_ASSUMPTIONS: Assumptions = {
   real_return: 0.065,
@@ -43,19 +44,16 @@ export function createSamplePlan(now = '2026-12-20T00:00:00.000Z'): Plan {
       retirement_baseline: 120000,
     },
     asset_buckets: [
-      { type: 'taxable', current_value: 600000 },
-      { type: 'tax_deferred', current_value: 1200000 },
+      { type: 'taxable', current_value: 600000, notes: 'Taxable savings' },
+      { type: 'tax_deferred', current_value: 1200000, notes: 'Retirement accounts' },
+      { type: 'tax_free', current_value: 0, notes: 'Roth or similar' },
     ],
     annual_savings: 36000,
     assumptions: { ...FIRM_DEFAULT_ASSUMPTIONS },
-    scenarios: [
-      {
-        id: 'scenario-base',
-        name: 'Base',
-        type: 'base',
-        overrides: {},
-      },
-    ],
+    scenarios: DEFAULT_SCENARIOS.map((scenario) => ({
+      ...scenario,
+      overrides: { ...scenario.overrides },
+    })),
     created_at: now,
     updated_at: now,
   }
@@ -86,6 +84,7 @@ export function assumptionsMatchFirmDefaults(assumptions: Assumptions): boolean 
     assumptions.real_return === FIRM_DEFAULT_ASSUMPTIONS.real_return &&
     assumptions.volatility === FIRM_DEFAULT_ASSUMPTIONS.volatility &&
     assumptions.inflation === FIRM_DEFAULT_ASSUMPTIONS.inflation &&
-    assumptions.longevity_default === FIRM_DEFAULT_ASSUMPTIONS.longevity_default
+    assumptions.longevity_default === FIRM_DEFAULT_ASSUMPTIONS.longevity_default &&
+    assumptions.sequence_stress_enabled === false
   )
 }

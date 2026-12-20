@@ -3,7 +3,7 @@ import {
   FIRM_DEFAULT_ASSUMPTIONS,
   portfolioValue,
 } from '../data/defaults'
-import type { Plan } from '../types/plan'
+import type { AssetBucketType, Goal, Plan } from '../types/plan'
 
 function touch(plan: Plan): Plan {
   return { ...plan, updated_at: new Date().toISOString() }
@@ -106,6 +106,47 @@ export function setAssumption<K extends keyof Plan['assumptions']>(
   const assumptions = { ...plan.assumptions, [key]: value }
   assumptions.firm_default_flag = assumptionsMatchFirmDefaults(assumptions)
   return touch({ ...plan, assumptions })
+}
+
+export function setBucketValue(
+  plan: Plan,
+  type: AssetBucketType,
+  value: number,
+): Plan {
+  const nextValue = Math.max(0, value)
+  const existing = plan.asset_buckets.some((bucket) => bucket.type === type)
+  const asset_buckets = existing
+    ? plan.asset_buckets.map((bucket) =>
+        bucket.type === type ? { ...bucket, current_value: nextValue } : bucket,
+      )
+    : [...plan.asset_buckets, { type, current_value: nextValue }]
+  return touch({ ...plan, asset_buckets })
+}
+
+export function upsertGoal(plan: Plan, goal: Goal): Plan {
+  const exists = plan.goals.some((item) => item.id === goal.id)
+  return touch({
+    ...plan,
+    goals: exists
+      ? plan.goals.map((item) => (item.id === goal.id ? goal : item))
+      : [...plan.goals, goal],
+  })
+}
+
+export function removeGoal(plan: Plan, goalId: string): Plan {
+  return touch({
+    ...plan,
+    goals: plan.goals.filter((goal) => goal.id !== goalId),
+  })
+}
+
+export function setGoalAmount(plan: Plan, goalId: string, amount: number): Plan {
+  return touch({
+    ...plan,
+    goals: plan.goals.map((goal) =>
+      goal.id === goalId ? { ...goal, annual_amount: Math.max(0, amount) } : goal,
+    ),
+  })
 }
 
 export function resetAssumptions(plan: Plan): Plan {

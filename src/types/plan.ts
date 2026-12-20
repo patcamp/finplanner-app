@@ -76,15 +76,36 @@ export interface Assumptions {
   inflation: number
   longevity_default: number
   sequence_stress_enabled: boolean
+  /** Years of cash-like returns after a modeled drawdown. */
+  sequence_stress_years?: number
+  /** Immediate portfolio decline applied when sequence stress is on. */
+  sequence_stress_drawdown?: number
+  /** Real return earned while the plan is in cash. */
+  sequence_stress_return?: number
   notes: string
   firm_default_flag: boolean
+}
+
+/** Sparse scenario changes. Only the fields that differ from the base plan are stored. */
+export interface ScenarioOverrides {
+  spending_delta?: number
+  retirement_age?: number
+  retirement_age_delta?: number
+  annual_savings?: number
+  real_return?: number
+  volatility?: number
+  inflation?: number
+  longevity_default?: number
+  sequence_stress_years?: number
+  sequence_stress_drawdown?: number
+  sequence_stress_return?: number
 }
 
 export interface Scenario {
   id: string
   name: string
   type: ScenarioType
-  overrides: Record<string, number | string | boolean>
+  overrides: ScenarioOverrides
 }
 
 export interface Plan {
