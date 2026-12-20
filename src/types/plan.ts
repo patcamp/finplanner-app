@@ -15,6 +15,8 @@ export type AssetBucketType = 'taxable' | 'tax_deferred' | 'tax_free' | 'other'
 
 export type ScenarioType = 'base' | 'what_if' | 'behavioral'
 
+export type BehavioralCase = 'cash_after_drop' | 'retirement_downturn'
+
 export interface Member {
   name: string
   current_age: number
@@ -39,6 +41,8 @@ export interface Goal {
   annual_amount: number
   start_age?: number
   end_age?: number
+  start_year?: number
+  end_year?: number
   notes?: string
 }
 
@@ -48,6 +52,7 @@ export interface IncomeStream {
   owner?: string
   annual_amount: number
   start_age: number
+  end_age?: number
   inflation_adjusted: boolean
   notes?: string
 }
@@ -55,6 +60,8 @@ export interface IncomeStream {
 export interface Spending {
   baseline_annual: number
   retirement_baseline?: number
+  /** Share of household spending that continues after the first death. */
+  survivor_spending_percent: number
   notes?: string
 }
 
@@ -76,17 +83,11 @@ export interface Assumptions {
   inflation: number
   longevity_default: number
   sequence_stress_enabled: boolean
-  /** Years of cash-like returns after a modeled drawdown. */
   sequence_stress_years?: number
-  /** Portfolio decline applied when sequence stress is on. */
   sequence_stress_drawdown?: number
-  /** Real return earned while the plan is in cash. */
   sequence_stress_return?: number
-  /**
-   * When the behavioral drop is applied.
-   * `retirement` waits until retirement withdrawals begin.
-   */
   sequence_stress_start?: 'plan_start' | 'retirement'
+  behavioral_case?: BehavioralCase
   notes: string
   firm_default_flag: boolean
 }
@@ -94,6 +95,7 @@ export interface Assumptions {
 /** Sparse scenario changes. Only the fields that differ from the base plan are stored. */
 export interface ScenarioOverrides {
   spending_delta?: number
+  retirement_spending?: number
   retirement_age?: number
   retirement_age_delta?: number
   annual_savings?: number
@@ -102,9 +104,11 @@ export interface ScenarioOverrides {
   volatility?: number
   inflation?: number
   longevity_default?: number
+  social_security_claim_age?: number
   sequence_stress_years?: number
   sequence_stress_drawdown?: number
   sequence_stress_return?: number
+  behavioral_case?: BehavioralCase
 }
 
 export interface Scenario {
@@ -122,7 +126,6 @@ export interface Plan {
   spending: Spending
   asset_buckets: AssetBucket[]
   liabilities?: Liability[]
-  /** Annual contribution during working years, in today's dollars. */
   annual_savings: number
   assumptions: Assumptions
   scenarios: Scenario[]
@@ -132,4 +135,15 @@ export interface Plan {
 
 export interface FirmDefaults {
   assumptions: Assumptions
+}
+
+export interface ClientRecord {
+  id: string
+  plan: Plan
+}
+
+export interface ClientBook {
+  version: 2
+  clients: ClientRecord[]
+  activeClientId: string | null
 }

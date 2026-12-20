@@ -4,6 +4,7 @@ import { percentile } from './percentiles'
 import {
   DEFAULT_SEED,
   deterministicEndingValue,
+  monteCarloSupportedSpending,
   simulatePlan,
 } from './simulate'
 
@@ -15,38 +16,44 @@ describe('percentile', () => {
 })
 
 describe('simulatePlan', () => {
-  it('returns a ResultSummary with snapshot, drivers, and matching path lengths', () => {
+  it('returns a ResultSummary with snapshot, drivers, cash flow, and matching path lengths', () => {
     const plan = createSamplePlan()
     const result = simulatePlan(plan, { trials: 80, seed: DEFAULT_SEED })
-    const horizon =
-      plan.assumptions.longevity_default -
-      plan.household.members[0].current_age
+    const horizonAge = result.planning_horizon_age
+    const currentAge = plan.household.members[0].current_age
 
-    expect(result.assumption_snapshot).toEqual(plan.assumptions)
+    expect(result.assumption_snapshot.real_return).toBe(plan.assumptions.real_return)
     expect(result.key_drivers.length).toBeGreaterThanOrEqual(4)
-    expect(result.trajectory).toHaveLength(horizon + 1)
-    expect(result.confidence_band).toHaveLength(horizon + 1)
-    expect(result.trajectory[0]?.portfolio_value).toBe(1_800_000)
+    expect(result.trajectory).toHaveLength(horizonAge - currentAge + 1)
+    expect(result.confidence_band).toHaveLength(horizonAge - currentAge + 1)
+    expect(result.trajectory[0]?.portfolio_value).toBe(1_550_000)
     expect(result.behavioral_delta).toBeNull()
     expect(result.primary_outcome.length).toBeGreaterThan(0)
     expect(result.tax_basis).toBe('before_tax')
-    expect(result.planning_horizon_age).toBe(plan.assumptions.longevity_default)
     expect(result.supported_annual_spending).toBeGreaterThan(0)
+    expect(result.cash_flow.length).toBe(horizonAge - currentAge + 1)
+    expect(result.primary_outcome.toLowerCase()).toContain('funded')
   })
 
   it('is deterministic for the same seed and inputs', () => {
     const plan = createSamplePlan()
-    const first = simulatePlan(plan, { trials: 60, seed: 7 })
-    const second = simulatePlan(plan, { trials: 60, seed: 7 })
+    const first = simulatePlan(plan, { trials: 60, seed: 7, includeDrivers: false })
+    const second = simulatePlan(plan, { trials: 60, seed: 7, includeDrivers: false })
     expect(second.confidence_band).toEqual(first.confidence_band)
     expect(second.median_ending_value).toBe(first.median_ending_value)
+    expect(second.supported_annual_spending).toBe(first.supported_annual_spending)
   })
 
   it('never records a negative portfolio value', () => {
     const plan = createSamplePlan()
     plan.asset_buckets = [{ type: 'taxable', current_value: 50_000 }]
     plan.goals[0].annual_amount = 200_000
-    const result = simulatePlan(plan, { trials: 40, seed: 11 })
+    const result = simulatePlan(plan, {
+      trials: 40,
+      seed: 11,
+      includeDrivers: false,
+      includeSupportedSpending: false,
+    })
     for (const point of result.confidence_band) {
       expect(point.p10).toBeGreaterThanOrEqual(0)
       expect(point.p90).toBeGreaterThanOrEqual(0)
@@ -71,8 +78,18 @@ describe('simulatePlan', () => {
     calm.assumptions.volatility = 0.06
     const wild = createSamplePlan()
     wild.assumptions.volatility = 0.22
-    const calmResult = simulatePlan(calm, { trials: 200, seed: 99 })
-    const wildResult = simulatePlan(wild, { trials: 200, seed: 99 })
+    const calmResult = simulatePlan(calm, {
+      trials: 200,
+      seed: 99,
+      includeDrivers: false,
+      includeSupportedSpending: false,
+    })
+    const wildResult = simulatePlan(wild, {
+      trials: 200,
+      seed: 99,
+      includeDrivers: false,
+      includeSupportedSpending: false,
+    })
     const calmWidth = calmResult.ending_range_high - calmResult.ending_range_low
     const wildWidth = wildResult.ending_range_high - wildResult.ending_range_low
     expect(wildWidth).toBeGreaterThan(calmWidth)
@@ -86,5 +103,28 @@ describe('simulatePlan', () => {
     expect(deterministicEndingValue(high)).toBeLessThan(
       deterministicEndingValue(low),
     )
+  })
+})
+
+describe('Monte Carlo supported spending', () => {
+  it('is not capped at $400,000 when the portfolio can support more', () => {
+    const plan = createSamplePlan()
+    plan.asset_buckets = [
+      { type: 'taxable', current_value: 4_000_000 },
+      { type: 'tax_deferred', current_value: 10_000_000 },
+      { type: 'tax_free', current_value: 2_000_000 },
+    ]
+    plan.goals = plan.goals.filter((goal) => goal.type === 'retirement_spending')
+    const supported = monteCarloSupportedSpending(plan, { trials: 200, seed: 21 })
+    expect(supported.amount).toBeGreaterThan(400_000)
+    expect(supported.above_bound).toBe(false)
+  })
+
+  it('keeps the goal funded in about 90% of paths at the supported amount', () => {
+    const plan = createSamplePlan()
+    plan.goals = plan.goals.filter((goal) => goal.type === 'retirement_spending')
+    const supported = monteCarloSupportedSpending(plan, { trials: 250, seed: 33 })
+    expect(supported.amount).toBeGreaterThan(0)
+    expect(supported.funded_share_at_amount).toBeGreaterThanOrEqual(0.85)
   })
 })

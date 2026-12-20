@@ -1,58 +1,116 @@
-import { useEffect, useMemo, useState } from 'react'
-import { MeetingMode } from './components/MeetingMode'
-import { PlanCanvas } from './components/PlanCanvas'
-import { createSamplePlan } from './data/defaults'
-import { findScenario } from './engine/scenarios'
-import { simulatePlan, simulateScenario } from './engine/simulate'
-import { clearStoredPlan, loadStoredPlan, savePlan } from './state/persistence'
-import type { Plan } from './types/plan'
+import { useCallback, useEffect, useMemo } from 'react'
+import { AppShell } from './components/AppShell'
+import { ClientsPage } from './components/ClientsPage'
+import { GoalsPage } from './components/GoalsPage'
+import { HouseholdPage } from './components/HouseholdPage'
+import { PlanWorkspace } from './components/PlanWorkspace'
+import { PresentMode } from './components/PresentMode'
+import { ReportPage } from './components/ReportPage'
+import { useClientBook } from './hooks/useClientBook'
+import { useHashRoute } from './hooks/useHashRoute'
+import { useSimulation } from './hooks/useSimulation'
+
+const BASE_OPTIONS = { includeDrivers: false } as const
 
 export default function App() {
-  const [plan, setPlan] = useState<Plan>(() => loadStoredPlan())
-  const [activeScenarioId, setActiveScenarioId] = useState('scenario-base')
-  const [meetingMode, setMeetingMode] = useState(false)
+  const [route, navigate] = useHashRoute()
+  const store = useClientBook()
+  const clientId = route.name === 'clients' ? store.activeClient?.id ?? null : route.clientId
+  const client = store.book.clients.find((item) => item.id === clientId) ?? store.activeClient
+  const plan = client?.plan ?? null
+  const { result, pending } = useSimulation(plan, undefined, BASE_OPTIONS)
+
+  const openClient = store.openClient
 
   useEffect(() => {
-    savePlan(plan)
-  }, [plan])
+    if (route.name !== 'clients' && clientId) openClient(clientId)
+  }, [clientId, route.name, openClient])
 
-  const activeScenario = findScenario(plan, activeScenarioId)
-  const result = useMemo(() => {
-    if (activeScenario.type === 'base') return simulatePlan(plan)
-    return simulateScenario(plan, activeScenario)
-  }, [plan, activeScenario])
+  const missingClient = route.name !== 'clients' && !client
 
-  const printSummary = () => window.print()
-  const resetPlan = () => {
-    clearStoredPlan()
-    setPlan(createSamplePlan())
-    setActiveScenarioId('scenario-base')
-  }
+  const downloadExport = useCallback(() => {
+    const blob = new Blob([store.exportJson()], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'goals-first-planning.json'
+    link.click()
+    URL.revokeObjectURL(url)
+  }, [store])
 
-  if (meetingMode) {
+  const body = useMemo(() => {
+    if (route.name === 'clients' || missingClient || !plan || !client) {
+      return (
+        <ClientsPage
+          clients={store.book.clients}
+          onOpen={(id) => {
+            store.openClient(id)
+            navigate({ name: 'plan', clientId: id })
+          }}
+          onCreate={() => {
+            const id = store.createClient()
+            navigate({ name: 'household', clientId: id })
+          }}
+          onDuplicate={(id) => {
+            const copyId = store.duplicate(id)
+            if (copyId) navigate({ name: 'plan', clientId: copyId })
+          }}
+          onDelete={store.remove}
+          onExport={downloadExport}
+          onImport={store.importJson}
+          onRestoreSample={() => {
+            const id = store.restoreSample()
+            navigate({ name: 'plan', clientId: id })
+          }}
+        />
+      )
+    }
+
+    const onPlanChange = (next: typeof plan) => store.updatePlan(client.id, next)
+
+    if (route.name === 'household') {
+      return <HouseholdPage plan={plan} onPlanChange={onPlanChange} />
+    }
+    if (route.name === 'goals') {
+      return <GoalsPage plan={plan} onPlanChange={onPlanChange} />
+    }
+    if (route.name === 'present') {
+      return (
+        <PresentMode
+          plan={plan}
+          baseResult={result}
+          onPlanChange={onPlanChange}
+          onExit={() => navigate({ name: 'plan', clientId: client.id })}
+        />
+      )
+    }
+    if (route.name === 'report') {
+      return <ReportPage plan={plan} result={result} />
+    }
     return (
-      <MeetingMode
+      <PlanWorkspace
         plan={plan}
         result={result}
-        scenarioName={activeScenario.name}
-        onExit={() => setMeetingMode(false)}
-        onPrint={printSummary}
-        onPlanChange={setPlan}
+        pending={pending}
+        onPlanChange={onPlanChange}
+        onPresent={() => navigate({ name: 'present', clientId: client.id })}
+        onReport={() => navigate({ name: 'report', clientId: client.id })}
       />
     )
+  }, [route, missingClient, plan, client, store, navigate, result, pending, downloadExport])
+
+  if (route.name === 'present' && plan && client) {
+    return body
   }
 
   return (
-    <PlanCanvas
+    <AppShell
+      route={route}
       plan={plan}
-      result={result}
-      scenarios={plan.scenarios}
-      activeScenarioId={activeScenario.id}
-      onPlanChange={setPlan}
-      onScenarioChange={setActiveScenarioId}
-      onMeetingMode={() => setMeetingMode(true)}
-      onPrint={printSummary}
-      onResetPlan={resetPlan}
-    />
+      clientId={client?.id ?? null}
+      onNavigate={navigate}
+    >
+      {body}
+    </AppShell>
   )
 }

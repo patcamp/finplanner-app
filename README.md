@@ -1,11 +1,10 @@
-# Goals-First Planning Canvas
+# Goals-First Planning
 
-A client-side planning tool. Change an input, assumption, goal, income stream, or scenario and the Monte Carlo range updates immediately. Nothing is sent to a server. The current plan is saved in the browser so it survives a reload.
+A client-side planning tool for advisor meetings. Change an input and the Monte Carlo range updates in the browser. Nothing is sent to a server. Households, plans, and scenarios are saved in `localStorage` and can be exported as JSON.
 
 ## Run
 
 ```bash
-cd finplanner-app
 npm install
 npm run dev
 ```
@@ -21,42 +20,32 @@ npm run lint
 npm run preview
 ```
 
-Use **Reset to sample plan** to restore the starting household.
-
 ## What the app includes
 
-- Plan Canvas with live inputs, editable assumptions, a goals-first outcome, fan chart, key drivers, and the assumption snapshot
-- Household of one or two members, with partner age, retirement age, and longevity
-- Income streams for Social Security, a pension, or other income
-- Editable client name, goal wording, and meeting date
-- Sparse scenarios: spend more, spend less, retire later, save more, and a behavioral “go to cash after a drop” case
-- Behavioral comparison against the base range
-- Meeting Mode for a screen-shared conversation, with live spending and real-return sliders
-- Print summary
-- Firm-default assumptions with a reset
-- Multiple goals with editable timing, plus visible asset buckets
-- Local persistence in `localStorage`
+- Client list with create, open, duplicate, delete, and JSON import/export
+- Household setup for people, tax buckets, income streams, and survivor spending
+- Goals in the client’s own words, with Need / Want / Wish priority and a timeline
+- Plan workspace with typed inputs, a goals-first headline, and Projection, Cash flow, Scenarios, and Behavior tabs
+- Present mode for a 16:9 client conversation
+- One-page printable report
 
 ## Modeling choices
 
-- Portfolio values are shown in today's dollars.
-- Results are **before tax**. Account buckets are summed for the projection. Tax and withdrawal sequencing are extension points, not active calculations.
-- Each trial draws an annual real return from a normal distribution defined by the expected real return and volatility.
-- The 6.5% real return is a planning assumption for a balanced portfolio after inflation. It is not a forecast.
-- Retirement spending and other goal withdrawals are inflation-adjusted, so they stay constant in today's dollars.
-- Annual savings stay at the entered dollar amount, so higher inflation reduces their real value over time.
-- Income can be inflation-adjusted or held at the entered dollar amount. After it starts, it offsets portfolio withdrawals.
-- The projection runs through the last household longevity, expressed on the primary client's age. Savings continue until the later retirement age.
-- Additional goals use editable start and end ages. A new college goal starts six years from now and lasts four years.
-- Scenarios store only overrides. The same engine runs the base plan, what-ifs, and the behavioral case.
-- The behavioral case applies a 20% decline at the start of retirement, then one year of cash returns, then the plan assumptions resume.
-- The headline outcome is the share of simulated paths that stayed funded, plus the retirement spending the straight-line path can support. The ending portfolio range is secondary.
-- The same seeded random sequence is reused for a given plan, so the chart moves when inputs change rather than on every redraw.
+- Portfolio values are shown in today’s dollars.
+- Results are **before tax**. Account buckets are summed for the projection.
+- Each trial draws an annual real return from a normal distribution around the illustrative real return.
+- The 6.5% real return is an illustrative planning assumption, not a forecast.
+- Supported spending is the highest retirement spending that keeps the plan funded in about 90% of 1,000 seeded paths. It is not capped at $400,000.
+- Salary is shown in the cash-flow view. Portfolio savings are the annual savings amount.
+- Social Security, pensions, and other income offset withdrawals after they start and stop at an optional end age or the owner’s longevity.
+- After the first spouse’s death, household spending changes by the survivor percentage.
+- Behavioral cases overlay a cash-after-drop path and a retirement-downturn path on the base range.
+- Key drivers are ranked by their effect on funded share.
 
 ## Layout
 
-- `src/engine` — simulation, scenario application, cash flow, and tax/withdrawal hooks
-- `src/types` — Plan, Goal, Assumptions, Scenario, and ResultSummary shapes
-- `src/components` — Plan Canvas, Meeting Mode, scenarios, household, income, and goal/bucket controls
-- `src/data` — sample plan, firm defaults, and scenario definitions
+- `src/engine` — simulation, cash flow, scenarios, and the optional web worker
+- `src/types` — Plan, ClientBook, and ResultSummary shapes
+- `src/components` — shell, clients, household, goals, workspace, present, and report
+- `src/data` — sample couple, illustrative defaults, and scenario definitions
 - `src/state` — plan updates and browser persistence

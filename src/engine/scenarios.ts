@@ -1,3 +1,4 @@
+import { rescaleSocialSecurityBenefit } from '../lib/socialSecurity'
 import type { Plan, Scenario, ScenarioOverrides } from '../types/plan'
 import type { BehavioralDelta, ResultSummary } from '../types/result'
 
@@ -33,10 +34,29 @@ function currentRetirementSpending(plan: Plan): number {
   return goal?.annual_amount ?? plan.spending.retirement_baseline ?? plan.spending.baseline_annual
 }
 
+function applySocialSecurityClaimAge(plan: Plan, claimAge: number): void {
+  const nextAge = Math.min(70, Math.max(62, Math.round(claimAge)))
+  plan.income_streams = plan.income_streams.map((stream) => {
+    if (stream.type !== 'social_security') return stream
+    return {
+      ...stream,
+      annual_amount: rescaleSocialSecurityBenefit(
+        stream.annual_amount,
+        stream.start_age,
+        nextAge,
+      ),
+      start_age: nextAge,
+    }
+  })
+}
+
 export function applyOverrides(plan: Plan, overrides: ScenarioOverrides): Plan {
   const next = clonePlan(plan)
   const member = next.household.members.find((item) => item.role === 'primary')
 
+  if (overrides.retirement_spending != null) {
+    setRetirementSpending(next, overrides.retirement_spending)
+  }
   if (overrides.spending_delta != null) {
     setRetirementSpending(next, currentRetirementSpending(next) + overrides.spending_delta)
   }
@@ -62,19 +82,27 @@ export function applyOverrides(plan: Plan, overrides: ScenarioOverrides): Plan {
   if (overrides.longevity_default != null) {
     next.assumptions.longevity_default = overrides.longevity_default
   }
-  if (
-    overrides.sequence_stress_years != null ||
-    overrides.sequence_stress_drawdown != null ||
-    overrides.sequence_stress_return != null
-  ) {
+  if (overrides.social_security_claim_age != null) {
+    applySocialSecurityClaimAge(next, overrides.social_security_claim_age)
+  }
+  if (overrides.behavioral_case === 'cash_after_drop' || overrides.sequence_stress_years != null) {
     next.assumptions.sequence_stress_enabled = true
+    next.assumptions.behavioral_case = 'cash_after_drop'
     next.assumptions.sequence_stress_years = overrides.sequence_stress_years ?? 1
     next.assumptions.sequence_stress_drawdown = overrides.sequence_stress_drawdown ?? 0.2
     next.assumptions.sequence_stress_return = overrides.sequence_stress_return ?? 0
     next.assumptions.sequence_stress_start = 'retirement'
     next.assumptions.firm_default_flag = false
     next.assumptions.notes =
-      'Behavioral case: at the start of retirement, a 20% decline, then cash for the stress period, then the plan assumptions resume.'
+      'Behavioral case: at the start of retirement, a 20% decline, then a year in cash, then the plan assumptions resume.'
+  }
+  if (overrides.behavioral_case === 'retirement_downturn') {
+    next.assumptions.sequence_stress_enabled = true
+    next.assumptions.behavioral_case = 'retirement_downturn'
+    next.assumptions.sequence_stress_start = 'retirement'
+    next.assumptions.firm_default_flag = false
+    next.assumptions.notes =
+      'Behavioral case: the first three retirement years follow a downturn path of -15%, -8%, then +2% real returns.'
   }
 
   return next
@@ -97,21 +125,26 @@ function formatMoney(value: number): string {
   return `${sign}$${Math.round(abs).toLocaleString('en-US')}`
 }
 
+function fundedPhrase(rate: number): string {
+  return `${Math.round(rate * 100)}% of paths`
+}
+
 export function buildBehavioralDelta(
   scenario: Scenario,
   base: ResultSummary,
   stressed: ResultSummary,
 ): BehavioralDelta {
-  const medianDelta = stressed.median_ending_value - base.median_ending_value
-  const direction = medianDelta < 0 ? 'lower' : 'higher'
+  const fundedDelta = stressed.success_rate - base.success_rate
+  const spendingDelta = stressed.supported_annual_spending - base.supported_annual_spending
+  const fundedDirection = fundedDelta < 0 ? 'fewer' : 'more'
   return {
     scenario_name: scenario.name,
-    base_range_low: base.ending_range_low,
-    base_range_high: base.ending_range_high,
-    scenario_range_low: stressed.ending_range_low,
-    scenario_range_high: stressed.ending_range_high,
-    median_ending_delta: medianDelta,
-    success_rate_delta: stressed.success_rate - base.success_rate,
-    summary: `${scenario.name} leaves the median ending portfolio about ${formatMoney(Math.abs(medianDelta))} ${direction} than the base plan. The middle of the range moves from ${formatMoney(base.ending_range_low)}–${formatMoney(base.ending_range_high)} to ${formatMoney(stressed.ending_range_low)}–${formatMoney(stressed.ending_range_high)}.`,
+    base_success_rate: base.success_rate,
+    scenario_success_rate: stressed.success_rate,
+    success_rate_delta: fundedDelta,
+    base_supported_spending: base.supported_annual_spending,
+    scenario_supported_spending: stressed.supported_annual_spending,
+    supported_spending_delta: spendingDelta,
+    summary: `${scenario.name} leaves ${fundedPhrase(stressed.success_rate)} funded, ${fundedDirection} than the base plan at ${fundedPhrase(base.success_rate)}. Supported spending moves from ${formatMoney(base.supported_annual_spending)} to ${formatMoney(stressed.supported_annual_spending)} a year.`,
   }
 }

@@ -1,28 +1,41 @@
 import {
+  TARGET_FUNDED_SHARE,
   householdHorizonAge,
   householdSavingsEndAge,
   primaryMember,
   retirementSpending,
+  SUPPORTED_SPENDING_BOUND,
 } from '../data/defaults'
 import type { Assumptions, Plan, Scenario } from '../types/plan'
 import type {
+  CashFlowYear,
   ConfidenceBandPoint,
   KeyDriver,
   ResultSummary,
+  SupportedSpendingResult,
   TrajectoryPoint,
 } from '../types/result'
-import { annualCashFlow } from './cashflow'
+import {
+  annualCashFlow,
+  cashFlowForYear,
+  type CashFlowContext,
+} from './cashflow'
 import { percentile, sortedCopy } from './percentiles'
 import { createRng, drawNormal } from './rng'
-import { applyScenario, buildBehavioralDelta } from './scenarios'
+import { applyScenario, buildBehavioralDelta, clonePlan } from './scenarios'
 import { sumBuckets, withdrawFromPortfolio } from './withdrawals'
 
-export const DEFAULT_TRIALS = 400
+export const DEFAULT_TRIALS = 1000
 export const DEFAULT_SEED = 20261220
+const DRIVER_TRIALS = 240
+const SEARCH_TRIALS = 1000
 
 export interface SimulationOptions {
   trials?: number
   seed?: number
+  includeDrivers?: boolean
+  includeSupportedSpending?: boolean
+  includeCashFlow?: boolean
 }
 
 interface ResolvedInputs {
@@ -42,6 +55,8 @@ interface PathResult {
   depleted: boolean
   depletionAge: number | null
 }
+
+const DOWNTURN_RETURNS = [-0.15, -0.08, 0.02]
 
 function cloneAssumptions(assumptions: Assumptions): Assumptions {
   return { ...assumptions }
@@ -66,20 +81,20 @@ export function resolveInputs(plan: Plan): ResolvedInputs {
   }
 }
 
+function cashContext(inputs: ResolvedInputs): CashFlowContext {
+  return {
+    plan: inputs.plan,
+    currentAge: inputs.currentAge,
+    retirementAge: inputs.retirementAge,
+    savingsUntilAge: inputs.savingsUntilAge,
+    longevityAge: inputs.longevityAge,
+    annualSavings: inputs.annualSavings,
+    inflation: inputs.assumptions.inflation,
+  }
+}
+
 function realCashFlow(inputs: ResolvedInputs, age: number, yearIndex: number): number {
-  return annualCashFlow(
-    {
-      plan: inputs.plan,
-      currentAge: inputs.currentAge,
-      retirementAge: inputs.retirementAge,
-      savingsUntilAge: inputs.savingsUntilAge,
-      longevityAge: inputs.longevityAge,
-      annualSavings: inputs.annualSavings,
-      inflation: inputs.assumptions.inflation,
-    },
-    age,
-    yearIndex,
-  )
+  return annualCashFlow(cashContext(inputs), age, yearIndex)
 }
 
 function stepPortfolio(
@@ -104,6 +119,7 @@ function applyDrawdownIfNeeded(
   portfolio: number,
   yearIndex: number,
 ): number {
+  if (inputs.assumptions.behavioral_case !== 'cash_after_drop') return portfolio
   if (yearIndex !== stressStartYearIndex(inputs)) return portfolio
   const drawdown = inputs.assumptions.sequence_stress_drawdown ?? 0
   return Math.max(0, portfolio * (1 - drawdown))
@@ -116,6 +132,15 @@ function returnForYear(
 ): number {
   if (!inputs.assumptions.sequence_stress_enabled) return marketReturn
   const start = stressStartYearIndex(inputs)
+
+  if (inputs.assumptions.behavioral_case === 'retirement_downturn') {
+    const offset = yearIndex - start
+    if (offset >= 0 && offset < DOWNTURN_RETURNS.length) {
+      return DOWNTURN_RETURNS[offset]
+    }
+    return marketReturn
+  }
+
   const stressYears = inputs.assumptions.sequence_stress_years ?? 0
   if (yearIndex >= start && yearIndex < start + stressYears) {
     return inputs.assumptions.sequence_stress_return ?? 0
@@ -125,12 +150,11 @@ function returnForYear(
 
 function projectPath(
   inputs: ResolvedInputs,
-  nextReturn: () => number,
+  nextReturn: (yearIndex: number) => number,
 ): PathResult {
   const years = inputs.longevityAge - inputs.currentAge
-  const openingPortfolio = inputs.startingPortfolio
-  const values = [openingPortfolio]
-  let portfolio = openingPortfolio
+  const values = [inputs.startingPortfolio]
+  let portfolio = inputs.startingPortfolio
   let depleted = portfolio <= 0
   let depletionAge: number | null = depleted ? inputs.currentAge : null
 
@@ -142,7 +166,7 @@ function projectPath(
       depletionAge = age
     }
     const cashFlow = depleted ? 0 : realCashFlow(inputs, age, yearIndex)
-    const annualReturn = returnForYear(inputs, yearIndex, nextReturn())
+    const annualReturn = returnForYear(inputs, yearIndex, nextReturn(yearIndex))
     portfolio = depleted ? 0 : stepPortfolio(inputs, portfolio, annualReturn, cashFlow)
     values.push(portfolio)
     if (!depleted && portfolio <= 0) {
@@ -154,8 +178,30 @@ function projectPath(
   return { values, depleted, depletionAge }
 }
 
-function buildDeterministicPath(inputs: ResolvedInputs): PathResult {
-  return projectPath(inputs, () => inputs.assumptions.real_return)
+function buildReturnMatrix(
+  years: number,
+  trials: number,
+  seed: number,
+  mean: number,
+  volatility: number,
+): number[][] {
+  const rng = createRng(seed)
+  const matrix: number[][] = []
+  for (let trial = 0; trial < trials; trial += 1) {
+    const path: number[] = []
+    for (let year = 0; year < years; year += 1) {
+      path.push(mean + volatility * drawNormal(rng))
+    }
+    matrix.push(path)
+  }
+  return matrix
+}
+
+function runTrialsFromMatrix(
+  inputs: ResolvedInputs,
+  matrix: number[][],
+): PathResult[] {
+  return matrix.map((path) => projectPath(inputs, (yearIndex) => path[yearIndex] ?? 0))
 }
 
 function runTrials(
@@ -163,17 +209,23 @@ function runTrials(
   trials: number,
   seed: number,
 ): PathResult[] {
-  const rng = createRng(seed)
-  const results: PathResult[] = []
-  for (let i = 0; i < trials; i += 1) {
-    results.push(
-      projectPath(inputs, () => {
-        const shock = drawNormal(rng)
-        return inputs.assumptions.real_return + inputs.assumptions.volatility * shock
-      }),
-    )
-  }
-  return results
+  const years = inputs.longevityAge - inputs.currentAge
+  const matrix = buildReturnMatrix(
+    years,
+    trials,
+    seed,
+    inputs.assumptions.real_return,
+    inputs.assumptions.volatility,
+  )
+  return runTrialsFromMatrix(inputs, matrix)
+}
+
+function successRateOf(trials: PathResult[]): number {
+  if (trials.length === 0) return 0
+  return (
+    trials.filter((trial) => !trial.depleted && (trial.values.at(-1) ?? 0) > 0).length /
+    trials.length
+  )
 }
 
 function summarizeBands(
@@ -227,49 +279,13 @@ function formatPercent(value: number): string {
 }
 
 function fundedPhrase(successRate: number): string {
-  const inTen = Math.round(successRate * 10)
-  if (successRate >= 0.95) return 'nearly all simulated paths stayed funded'
-  if (successRate <= 0.05) return 'few simulated paths stayed funded'
-  return `about ${inTen} in 10 simulated paths stayed funded`
+  return `${Math.round(successRate * 100)}% of paths`
 }
 
-function medianDepletionAge(trials: PathResult[], longevityAge: number): number | null {
-  const ages = trials
-    .map((trial) => trial.depletionAge ?? longevityAge + 1)
-    .sort((a, b) => a - b)
-  const median = percentile(ages, 0.5)
-  return median > longevityAge ? null : Math.round(median)
-}
-
-function withPatchedPlan(
-  plan: Plan,
-  patch: (draft: Plan) => void,
-): Plan {
-  const draft: Plan = {
-    ...plan,
-    household: {
-      ...plan.household,
-      members: plan.household.members.map((member) => ({ ...member })),
-    },
-    goals: plan.goals.map((goal) => ({ ...goal })),
-    spending: { ...plan.spending },
-    asset_buckets: plan.asset_buckets.map((bucket) => ({ ...bucket })),
-    assumptions: { ...plan.assumptions },
-    income_streams: plan.income_streams.map((stream) => ({ ...stream })),
-    scenarios: plan.scenarios.map((scenario) => ({
-      ...scenario,
-      overrides: { ...scenario.overrides },
-    })),
-  }
+function withPatchedPlan(plan: Plan, patch: (draft: Plan) => void): Plan {
+  const draft = clonePlan(plan)
   patch(draft)
   return draft
-}
-
-function medianEnding(plan: Plan, trials: number, seed: number): number {
-  const inputs = resolveInputs(plan)
-  const results = runTrials(inputs, trials, seed)
-  const endings = sortedCopy(results.map((trial) => trial.values[trial.values.length - 1] ?? 0))
-  return percentile(endings, 0.5)
 }
 
 function setRetirementSpending(plan: Plan, amount: number): void {
@@ -278,13 +294,83 @@ function setRetirementSpending(plan: Plan, amount: number): void {
   plan.spending.retirement_baseline = amount
 }
 
+function fundedShareForPlan(
+  plan: Plan,
+  matrix: number[][],
+): number {
+  return successRateOf(runTrialsFromMatrix(resolveInputs(plan), matrix))
+}
+
+export function monteCarloSupportedSpending(
+  plan: Plan,
+  options: SimulationOptions = {},
+): SupportedSpendingResult {
+  const trials = options.trials ?? SEARCH_TRIALS
+  const seed = options.seed ?? DEFAULT_SEED
+  const inputs = resolveInputs(plan)
+  const years = inputs.longevityAge - inputs.currentAge
+  const matrix = buildReturnMatrix(
+    years,
+    trials,
+    seed,
+    inputs.assumptions.real_return,
+    inputs.assumptions.volatility,
+  )
+
+  const spendingPlan = clonePlan(plan)
+  const shareAt = (amount: number) => {
+    setRetirementSpending(spendingPlan, amount)
+    return successRateOf(runTrialsFromMatrix(resolveInputs(spendingPlan), matrix))
+  }
+
+  if (shareAt(0) < TARGET_FUNDED_SHARE) {
+    return {
+      amount: 0,
+      above_bound: false,
+      bound: SUPPORTED_SPENDING_BOUND,
+      target_funded_share: TARGET_FUNDED_SHARE,
+      funded_share_at_amount: shareAt(0),
+    }
+  }
+
+  let low = 0
+  let high = Math.max(80_000, inputs.retirementSpending * 2, 120_000)
+  while (shareAt(high) >= TARGET_FUNDED_SHARE && high < SUPPORTED_SPENDING_BOUND) {
+    high = Math.min(SUPPORTED_SPENDING_BOUND, high * 2)
+  }
+
+  if (shareAt(high) >= TARGET_FUNDED_SHARE) {
+    return {
+      amount: high,
+      above_bound: true,
+      bound: high,
+      target_funded_share: TARGET_FUNDED_SHARE,
+      funded_share_at_amount: shareAt(high),
+    }
+  }
+
+  for (let i = 0; i < 18; i += 1) {
+    const mid = (low + high) / 2
+    if (shareAt(mid) >= TARGET_FUNDED_SHARE) low = mid
+    else high = mid
+  }
+
+  const amount = Math.round(low / 1000) * 1000
+  return {
+    amount,
+    above_bound: false,
+    bound: SUPPORTED_SPENDING_BOUND,
+    target_funded_share: TARGET_FUNDED_SHARE,
+    funded_share_at_amount: shareAt(amount),
+  }
+}
+
 function extractKeyDrivers(
   plan: Plan,
   inputs: ResolvedInputs,
   seed: number,
 ): KeyDriver[] {
-  const sensitivityTrials = 160
-
+  const years = inputs.longevityAge - inputs.currentAge
   const probes: Array<{
     id: string
     label: string
@@ -292,6 +378,27 @@ function extractKeyDrivers(
     explanation: string
     delta: number
   }> = []
+
+  const shareDelta = (up: Plan, down: Plan) => {
+    const matrixUp = buildReturnMatrix(
+      years,
+      DRIVER_TRIALS,
+      seed,
+      up.assumptions.real_return,
+      up.assumptions.volatility,
+    )
+    // Use a shared seed; return and volatility probes change the matrix, others reuse base draws.
+    const upShare = fundedShareForPlan(up, matrixUp)
+    const matrixDown = buildReturnMatrix(
+      years,
+      DRIVER_TRIALS,
+      seed,
+      down.assumptions.real_return,
+      down.assumptions.volatility,
+    )
+    const downShare = fundedShareForPlan(down, matrixDown)
+    return Math.abs(upShare - downShare)
+  }
 
   const returnUp = withPatchedPlan(plan, (draft) => {
     draft.assumptions.real_return += 0.005
@@ -304,11 +411,8 @@ function extractKeyDrivers(
     label: 'Expected real return',
     value: formatPercent(inputs.assumptions.real_return),
     explanation:
-      'Growth is drawn around this real return. A half-point move changes the median ending portfolio.',
-    delta: Math.abs(
-      medianEnding(returnUp, sensitivityTrials, seed) -
-        medianEnding(returnDown, sensitivityTrials, seed),
-    ),
+      'A half-point move in the illustrative real return changes how often the goals stay funded.',
+    delta: shareDelta(returnUp, returnDown),
   })
 
   const volUp = withPatchedPlan(plan, (draft) => {
@@ -322,11 +426,8 @@ function extractKeyDrivers(
     label: 'Volatility',
     value: formatPercent(inputs.assumptions.volatility),
     explanation:
-      'Wider year-to-year swings change the spread of outcomes and, through compounding, the median path.',
-    delta: Math.abs(
-      medianEnding(volUp, sensitivityTrials, seed) -
-        medianEnding(volDown, sensitivityTrials, seed),
-    ),
+      'Wider year-to-year swings change the share of paths that stay funded through the horizon.',
+    delta: shareDelta(volUp, volDown),
   })
 
   const inflationUp = withPatchedPlan(plan, (draft) => {
@@ -340,11 +441,8 @@ function extractKeyDrivers(
     label: 'Inflation',
     value: formatPercent(inputs.assumptions.inflation),
     explanation:
-      'Spending keeps pace with inflation. Savings stay at the entered dollar amount, so higher inflation reduces their real value.',
-    delta: Math.abs(
-      medianEnding(inflationUp, sensitivityTrials, seed) -
-        medianEnding(inflationDown, sensitivityTrials, seed),
-    ),
+      'Savings stay at the entered dollar amount, so higher inflation reduces their real value.',
+    delta: shareDelta(inflationUp, inflationDown),
   })
 
   const longevityUp = withPatchedPlan(plan, (draft) => {
@@ -366,12 +464,8 @@ function extractKeyDrivers(
     id: 'longevity',
     label: 'Longevity',
     value: `Age ${inputs.longevityAge}`,
-    explanation:
-      'A longer horizon adds years of withdrawals and more time for returns to compound.',
-    delta: Math.abs(
-      medianEnding(longevityUp, sensitivityTrials, seed) -
-        medianEnding(longevityDown, sensitivityTrials, seed),
-    ),
+    explanation: 'A longer horizon adds years of withdrawals the portfolio has to cover.',
+    delta: shareDelta(longevityUp, longevityDown),
   })
 
   const spendingUp = withPatchedPlan(plan, (draft) => {
@@ -385,11 +479,8 @@ function extractKeyDrivers(
     label: 'Retirement spending',
     value: `${formatMoney(inputs.retirementSpending)} / year`,
     explanation:
-      'The annual spending goal is withdrawn in today\'s dollars from retirement through the longevity age.',
-    delta: Math.abs(
-      medianEnding(spendingUp, sensitivityTrials, seed) -
-        medianEnding(spendingDown, sensitivityTrials, seed),
-    ),
+      'The annual spending goal is withdrawn in today\'s dollars from retirement through the horizon.',
+    delta: shareDelta(spendingUp, spendingDown),
   })
 
   const ranked = probes.slice().sort((a, b) => b.delta - a.delta)
@@ -399,9 +490,9 @@ function extractKeyDrivers(
     const ratio = topDelta <= 0 ? 0 : probe.delta / topDelta
     const impact = ratio >= 0.66 ? 'high' : ratio >= 0.33 ? 'medium' : 'low'
     const move =
-      probe.delta < 1000
-        ? 'This input currently moves the median ending value only slightly.'
-        : `A modest change in this input moves the median ending value by about ${formatMoney(probe.delta)}.`
+      probe.delta < 0.01
+        ? 'This input currently moves the funded share only slightly.'
+        : `A modest change in this input moves the funded share by about ${Math.round(probe.delta * 100)} percentage points.`
     return {
       id: probe.id,
       label: probe.label,
@@ -412,44 +503,55 @@ function extractKeyDrivers(
   })
 }
 
-function supportedAnnualSpending(plan: Plan): number {
-  const endingAt = (amount: number) => {
-    const draft = withPatchedPlan(plan, (next) => {
-      setRetirementSpending(next, amount)
+function buildCashFlow(inputs: ResolvedInputs, path: PathResult): CashFlowYear[] {
+  const context = cashContext(inputs)
+  const rows: CashFlowYear[] = []
+  const years = inputs.longevityAge - inputs.currentAge
+  for (let yearIndex = 0; yearIndex < years; yearIndex += 1) {
+    const age = inputs.currentAge + yearIndex
+    rows.push(
+      cashFlowForYear(
+        inputs.plan,
+        age,
+        yearIndex,
+        path.values[yearIndex + 1] ?? 0,
+        context,
+      ),
+    )
+  }
+  const last = rows.at(-1)
+  if (last) {
+    rows.push({
+      ...last,
+      year: last.year + 1,
+      age: inputs.longevityAge,
+      salary: 0,
+      social_security: 0,
+      pension: 0,
+      other_income: 0,
+      total_income: 0,
+      living_spending: 0,
+      goal_outflows: 0,
+      savings: 0,
+      portfolio_withdrawal: 0,
+      portfolio_contribution: 0,
+      ending_balance: path.values.at(-1) ?? last.ending_balance,
     })
-    return deterministicEndingValue(draft)
   }
-
-  if (endingAt(0) <= 0) return 0
-
-  let low = 0
-  let high = 400_000
-  if (endingAt(high) > 0) return high
-
-  for (let i = 0; i < 18; i += 1) {
-    const mid = (low + high) / 2
-    if (endingAt(mid) > 0) low = mid
-    else high = mid
-  }
-
-  return Math.round(low / 1000) * 1000
+  return rows
 }
 
 function buildOutcomeCopy(
   inputs: ResolvedInputs,
-  trials: PathResult[],
   successRate: number,
-  supportedSpending: number,
+  supported: SupportedSpendingResult,
 ): { primary_outcome: string; success_range: string } {
-  const depletionAge = medianDepletionAge(trials, inputs.longevityAge)
-  const funded =
-    depletionAge == null
-      ? `Median path stays funded through age ${inputs.longevityAge}.`
-      : `Median path runs short around age ${depletionAge}.`
-
+  const spendingLabel = supported.above_bound
+    ? `above ${formatMoney(supported.bound)}`
+    : formatMoney(supported.amount)
   return {
-    primary_outcome: `Through age ${inputs.longevityAge}, ${fundedPhrase(successRate)}.`,
-    success_range: `${funded} The straight-line path can support about ${formatMoney(supportedSpending)} a year of retirement spending.`,
+    primary_outcome: `Funded through age ${inputs.longevityAge} in ${fundedPhrase(successRate)}.`,
+    success_range: `Monte Carlo supported spending is about ${spendingLabel} a year, compared with the ${formatMoney(inputs.retirementSpending)} goal. Figures are before tax and in today's dollars.`,
   }
 }
 
@@ -459,21 +561,28 @@ export function simulatePlan(
 ): ResultSummary {
   const trials = options.trials ?? DEFAULT_TRIALS
   const seed = options.seed ?? DEFAULT_SEED
+  const includeDrivers = options.includeDrivers ?? true
+  const includeSupportedSpending = options.includeSupportedSpending ?? true
+  const includeCashFlow = options.includeCashFlow ?? true
   const inputs = resolveInputs(plan)
-  const deterministic = buildDeterministicPath(inputs)
+  const deterministic = projectPath(inputs, () => inputs.assumptions.real_return)
   const trialResults = runTrials(inputs, trials, seed)
   const bands = summarizeBands(inputs, trialResults)
-  const endings = trialResults.map(
-    (trial) => trial.values[trial.values.length - 1] ?? 0,
-  )
+  const endings = trialResults.map((trial) => trial.values[trial.values.length - 1] ?? 0)
   const sortedEndings = sortedCopy(endings)
-  const successRate =
-    trialResults.filter((trial) => !trial.depleted && (trial.values.at(-1) ?? 0) > 0)
-      .length / Math.max(1, trialResults.length)
+  const successRate = successRateOf(trialResults)
   const meanEnding =
     endings.reduce((sum, value) => sum + value, 0) / Math.max(1, endings.length)
-  const supportedSpending = supportedAnnualSpending(plan)
-  const copy = buildOutcomeCopy(inputs, trialResults, successRate, supportedSpending)
+  const supported = includeSupportedSpending
+    ? monteCarloSupportedSpending(plan, { trials, seed })
+    : {
+        amount: 0,
+        above_bound: false,
+        bound: SUPPORTED_SPENDING_BOUND,
+        target_funded_share: TARGET_FUNDED_SHARE,
+        funded_share_at_amount: 0,
+      }
+  const copy = buildOutcomeCopy(inputs, successRate, supported)
   const lastBand = bands[bands.length - 1]
 
   return {
@@ -481,9 +590,10 @@ export function simulatePlan(
     success_range: copy.success_range,
     trajectory: trajectoryFromPath(inputs, deterministic),
     confidence_band: bands,
-    key_drivers: extractKeyDrivers(plan, inputs, seed),
+    key_drivers: includeDrivers ? extractKeyDrivers(plan, inputs, seed) : [],
     behavioral_delta: null,
     assumption_snapshot: cloneAssumptions(plan.assumptions),
+    cash_flow: includeCashFlow ? buildCashFlow(inputs, deterministic) : [],
     median_ending_value: percentile(sortedEndings, 0.5),
     mean_ending_value: meanEnding,
     deterministic_ending_value: deterministic.values.at(-1) ?? 0,
@@ -494,17 +604,20 @@ export function simulatePlan(
     seed,
     display_dollars: 'today',
     planning_horizon_age: inputs.longevityAge,
-    supported_annual_spending: supportedSpending,
+    retirement_age: inputs.retirementAge,
+    goal_annual_spending: inputs.retirementSpending,
+    supported_annual_spending: supported.amount,
+    supported_spending_above_bound: supported.above_bound,
+    supported_spending_bound: supported.bound,
     tax_basis: 'before_tax',
   }
 }
 
 export function deterministicEndingValue(plan: Plan): number {
   const inputs = resolveInputs(plan)
-  return buildDeterministicPath(inputs).values.at(-1) ?? 0
+  return projectPath(inputs, () => inputs.assumptions.real_return).values.at(-1) ?? 0
 }
 
-/** Same engine for base, what-if, and behavioral scenarios. */
 export function simulateScenario(
   plan: Plan,
   scenario: Scenario,
