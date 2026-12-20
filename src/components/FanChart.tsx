@@ -1,14 +1,32 @@
+import { useMemo, useState } from 'react'
 import { formatMoney } from '../lib/format'
 import type { ConfidenceBandPoint, TrajectoryPoint } from '../types/result'
+
+interface OverlaySeries {
+  label: string
+  bands: ConfidenceBandPoint[]
+  className?: string
+}
 
 interface FanChartProps {
   bands: ConfidenceBandPoint[]
   trajectory: TrajectoryPoint[]
+  retirementAge?: number
+  overlay?: OverlaySeries | null
+  compact?: boolean
 }
 
-const WIDTH = 720
-const HEIGHT = 340
-const PAD = { top: 18, right: 36, bottom: 40, left: 68 }
+const WIDTH = 760
+const HEIGHT = 320
+const PAD = { top: 16, right: 18, bottom: 36, left: 64 }
+
+function niceMax(value: number): number {
+  if (value <= 0) return 1
+  const exp = 10 ** Math.floor(Math.log10(value))
+  const n = value / exp
+  const nice = n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10
+  return nice * exp
+}
 
 function xScale(age: number, minAge: number, maxAge: number): number {
   const inner = WIDTH - PAD.left - PAD.right
@@ -19,7 +37,8 @@ function xScale(age: number, minAge: number, maxAge: number): number {
 function yScale(value: number, maxValue: number): number {
   const inner = HEIGHT - PAD.top - PAD.bottom
   const safeMax = maxValue <= 0 ? 1 : maxValue
-  return PAD.top + inner - (value / safeMax) * inner
+  const clamped = Math.min(safeMax, Math.max(0, value))
+  return PAD.top + inner - (clamped / safeMax) * inner
 }
 
 function areaPath(
@@ -60,27 +79,53 @@ function linePath(
     .join(' ')
 }
 
-export function FanChart({ bands, trajectory }: FanChartProps) {
-  if (bands.length === 0) return null
+export function FanChart({
+  bands,
+  trajectory,
+  retirementAge,
+  overlay,
+  compact = false,
+}: FanChartProps) {
+  const [hoverAge, setHoverAge] = useState<number | null>(null)
 
-  const minAge = bands[0].age
-  const maxAge = bands[bands.length - 1].age
-  const maxValue =
-    Math.max(
-      ...bands.map((point) => point.p90),
+  const chart = useMemo(() => {
+    if (bands.length === 0) return null
+    const minAge = bands[0].age
+    const maxAge = bands[bands.length - 1].age
+    const peak = Math.max(
+      ...bands.map((point) => point.p75),
       ...trajectory.map((point) => point.portfolio_value),
+      ...(overlay?.bands.map((point) => point.p75) ?? [0]),
       1,
-    ) * 1.08
+    )
+    const maxValue = niceMax(peak * 1.12)
+    return { minAge, maxAge, maxValue }
+  }, [bands, trajectory, overlay])
 
+  if (!chart || bands.length === 0) return null
+
+  const { minAge, maxAge, maxValue } = chart
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((fraction) => fraction * maxValue)
   const ageTicks = [minAge, Math.round((minAge + maxAge) / 2), maxAge]
+  const hover = hoverAge == null ? null : bands.find((point) => point.age === hoverAge) ?? null
+  const hoverOverlay =
+    hoverAge == null ? null : overlay?.bands.find((point) => point.age === hoverAge) ?? null
+  const hoverX = hover ? xScale(hover.age, minAge, maxAge) : 0
 
   return (
-    <figure className="fan-chart">
+    <figure className={`fan-chart${compact ? ' fan-chart--compact' : ''}`}>
       <svg
         viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
         role="img"
-        aria-label="Portfolio fan chart in today's dollars, with percentile bands and a deterministic reference path"
+        aria-label="Portfolio range in today's dollars, with percentile bands"
+        onMouseLeave={() => setHoverAge(null)}
+        onMouseMove={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect()
+          const x = ((event.clientX - rect.left) / rect.width) * WIDTH
+          const ratio = (x - PAD.left) / (WIDTH - PAD.left - PAD.right)
+          const age = Math.round(minAge + ratio * (maxAge - minAge))
+          setHoverAge(Math.min(maxAge, Math.max(minAge, age)))
+        }}
       >
         {yTicks.map((tick) => {
           const y = yScale(tick, maxValue)
@@ -100,6 +145,25 @@ export function FanChart({ bands, trajectory }: FanChartProps) {
           )
         })}
 
+        {retirementAge != null && retirementAge >= minAge && retirementAge <= maxAge ? (
+          <g>
+            <line
+              x1={xScale(retirementAge, minAge, maxAge)}
+              x2={xScale(retirementAge, minAge, maxAge)}
+              y1={PAD.top}
+              y2={HEIGHT - PAD.bottom}
+              className="fan-chart__retire"
+            />
+            <text
+              x={xScale(retirementAge, minAge, maxAge) + 6}
+              y={PAD.top + 12}
+              className="fan-chart__tick"
+            >
+              Retire
+            </text>
+          </g>
+        ) : null}
+
         <path
           d={areaPath(bands, 'p10', 'p90', minAge, maxAge, maxValue)}
           className="fan-chart__band-outer"
@@ -108,6 +172,17 @@ export function FanChart({ bands, trajectory }: FanChartProps) {
           d={areaPath(bands, 'p25', 'p75', minAge, maxAge, maxValue)}
           className="fan-chart__band-inner"
         />
+        {overlay ? (
+          <path
+            d={linePath(
+              overlay.bands.map((point) => ({ age: point.age, value: point.p50 })),
+              minAge,
+              maxAge,
+              maxValue,
+            )}
+            className="fan-chart__overlay"
+          />
+        ) : null}
         <path
           d={linePath(
             bands.map((point) => ({ age: point.age, value: point.p50 })),
@@ -130,6 +205,16 @@ export function FanChart({ bands, trajectory }: FanChartProps) {
           className="fan-chart__deterministic"
         />
 
+        {hover ? (
+          <line
+            x1={hoverX}
+            x2={hoverX}
+            y1={PAD.top}
+            y2={HEIGHT - PAD.bottom}
+            className="fan-chart__hover"
+          />
+        ) : null}
+
         {ageTicks.map((age, index) => (
           <text
             key={age}
@@ -142,20 +227,34 @@ export function FanChart({ bands, trajectory }: FanChartProps) {
           </text>
         ))}
       </svg>
-      <figcaption className="fan-chart__legend">
-        <span>
-          <i className="swatch swatch--outer" /> 10th–90th
-        </span>
-        <span>
-          <i className="swatch swatch--inner" /> 25th–75th
-        </span>
-        <span>
-          <i className="swatch swatch--median" /> Median
-        </span>
-        <span>
-          <i className="swatch swatch--deterministic" /> Straight-line real return
-        </span>
-      </figcaption>
+      {hover ? (
+        <div className="fan-chart__tooltip">
+          Age {hover.age}: median {formatMoney(hover.p50)}, middle half {formatMoney(hover.p25)} to{' '}
+          {formatMoney(hover.p75)}
+          {hoverOverlay ? ` · ${overlay?.label} median ${formatMoney(hoverOverlay.p50)}` : ''}
+        </div>
+      ) : (
+        <figcaption className="fan-chart__legend">
+          <span>Scale follows the middle of the range so the median stays readable.</span>
+          <span>
+            <i className="swatch swatch--outer" /> 10th–90th
+          </span>
+          <span>
+            <i className="swatch swatch--inner" /> 25th–75th
+          </span>
+          <span>
+            <i className="swatch swatch--median" /> Median
+          </span>
+          <span>
+            <i className="swatch swatch--deterministic" /> Straight-line path
+          </span>
+          {overlay ? (
+            <span>
+              <i className="swatch swatch--overlay" /> {overlay.label}
+            </span>
+          ) : null}
+        </figcaption>
+      )}
     </figure>
   )
 }

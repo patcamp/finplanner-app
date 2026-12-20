@@ -28,13 +28,39 @@ export interface KeyDriver {
 
 export interface BehavioralDelta {
   scenario_name: string
-  base_range_low: number
-  base_range_high: number
-  scenario_range_low: number
-  scenario_range_high: number
-  median_ending_delta: number
+  base_success_rate: number
+  scenario_success_rate: number
   success_rate_delta: number
+  base_supported_spending: number
+  scenario_supported_spending: number
+  supported_spending_delta: number
   summary: string
+}
+
+export interface CashFlowYear {
+  year: number
+  age: number
+  partner_age?: number
+  salary: number
+  social_security: number
+  pension: number
+  other_income: number
+  total_income: number
+  living_spending: number
+  goal_outflows: number
+  savings: number
+  portfolio_withdrawal: number
+  portfolio_contribution: number
+  ending_balance: number
+  survivor: boolean
+}
+
+export interface SupportedSpendingResult {
+  amount: number
+  above_bound: boolean
+  bound: number
+  target_funded_share: number
+  funded_share_at_amount: number
 }
 
 export interface ResultSummary {
@@ -45,6 +71,7 @@ export interface ResultSummary {
   key_drivers: KeyDriver[]
   behavioral_delta: BehavioralDelta | null
   assumption_snapshot: Assumptions
+  cash_flow: CashFlowYear[]
   median_ending_value: number
   mean_ending_value: number
   deterministic_ending_value: number
@@ -54,9 +81,11 @@ export interface ResultSummary {
   trials: number
   seed: number
   display_dollars: 'today'
-  /** Primary-client age at the end of the household horizon. */
   planning_horizon_age: number
-  /** Straight-line retirement spending the plan can support, today's dollars. */
+  retirement_age: number
+  goal_annual_spending: number
   supported_annual_spending: number
+  supported_spending_above_bound: boolean
+  supported_spending_bound: number
   tax_basis: 'before_tax'
 }

@@ -1,18 +1,23 @@
 import {
   assumptionsMatchFirmDefaults,
+  createCollegeGoal,
   createPartnerMember,
   FIRM_DEFAULT_ASSUMPTIONS,
   partnerMember,
   portfolioValue,
   primaryMember,
 } from '../data/defaults'
+import { createId } from '../lib/ids'
+import { rescaleSocialSecurityBenefit } from '../lib/socialSecurity'
 import type {
   AssetBucketType,
   Goal,
+  GoalPriority,
   IncomeStream,
   IncomeType,
   Member,
   Plan,
+  Scenario,
 } from '../types/plan'
 
 function touch(plan: Plan): Plan {
@@ -20,7 +25,7 @@ function touch(plan: Plan): Plan {
 }
 
 export function setCurrentAge(plan: Plan, age: number): Plan {
-  const currentAge = Math.round(age)
+  const currentAge = Math.max(18, Math.round(age))
   const members = plan.household.members.map((member) => {
     if (member.role !== 'primary') return member
     const retirementAge = Math.max(member.retirement_age ?? 65, currentAge)
@@ -60,6 +65,23 @@ export function setRetirementAge(plan: Plan, age: number): Plan {
     ...plan,
     household: { ...plan.household, members },
     goals,
+  })
+}
+
+export function setPrimaryLongevity(plan: Plan, age: number): Plan {
+  const currentAge = primaryMember(plan).current_age
+  const longevity = Math.max(Math.round(age), currentAge + 1)
+  const members = plan.household.members.map((member) =>
+    member.role === 'primary' ? { ...member, longevity_age: longevity } : member,
+  )
+  return touch({
+    ...plan,
+    household: { ...plan.household, members },
+    assumptions: {
+      ...plan.assumptions,
+      longevity_default: longevity,
+      firm_default_flag: false,
+    },
   })
 }
 
@@ -108,6 +130,21 @@ export function setRetirementSpending(plan: Plan, value: number): Plan {
   })
 }
 
+export function setBaselineSpending(plan: Plan, value: number): Plan {
+  return touch({
+    ...plan,
+    spending: { ...plan.spending, baseline_annual: Math.max(0, value) },
+  })
+}
+
+export function setSurvivorSpending(plan: Plan, percent: number): Plan {
+  const next = Math.min(1, Math.max(0, percent))
+  return touch({
+    ...plan,
+    spending: { ...plan.spending, survivor_spending_percent: next },
+  })
+}
+
 export function setAssumption<K extends keyof Plan['assumptions']>(
   plan: Plan,
   key: K,
@@ -143,6 +180,21 @@ export function upsertGoal(plan: Plan, goal: Goal): Plan {
   })
 }
 
+export function addGoal(plan: Plan, type: Goal['type'] = 'custom'): Plan {
+  if (type === 'college') return upsertGoal(plan, createCollegeGoal(plan))
+  const currentAge = primaryMember(plan).current_age
+  const goal: Goal = {
+    id: createId('goal'),
+    type,
+    name: type === 'legacy' ? 'Legacy' : type === 'major_purchase' ? 'Major purchase' : 'New goal',
+    priority: type === 'legacy' ? 'wish' : 'want',
+    annual_amount: type === 'legacy' ? 250000 : 10000,
+    start_age: currentAge,
+    end_age: type === 'legacy' ? plan.assumptions.longevity_default : currentAge,
+  }
+  return upsertGoal(plan, goal)
+}
+
 export function removeGoal(plan: Plan, goalId: string): Plan {
   return touch({
     ...plan,
@@ -155,6 +207,15 @@ export function setGoalAmount(plan: Plan, goalId: string, amount: number): Plan 
     ...plan,
     goals: plan.goals.map((goal) =>
       goal.id === goalId ? { ...goal, annual_amount: Math.max(0, amount) } : goal,
+    ),
+  })
+}
+
+export function setGoalPriority(plan: Plan, goalId: string, priority: GoalPriority): Plan {
+  return touch({
+    ...plan,
+    goals: plan.goals.map((goal) =>
+      goal.id === goalId ? { ...goal, priority } : goal,
     ),
   })
 }
@@ -220,7 +281,7 @@ export function setGoalName(plan: Plan, goalId: string, name: string): Plan {
 export function setGoalTiming(
   plan: Plan,
   goalId: string,
-  timing: { start_age?: number; end_age?: number },
+  timing: { start_age?: number; end_age?: number; start_year?: number; end_year?: number },
 ): Plan {
   return touch({
     ...plan,
@@ -232,7 +293,13 @@ export function setGoalTiming(
       const nextStart = start
       const nextEnd =
         end != null && nextStart != null ? Math.max(end, nextStart) : end
-      return { ...goal, start_age: nextStart, end_age: nextEnd }
+      return {
+        ...goal,
+        start_age: nextStart,
+        end_age: nextEnd,
+        start_year: timing.start_year ?? goal.start_year,
+        end_year: timing.end_year ?? goal.end_year,
+      }
     }),
   })
 }
@@ -263,6 +330,10 @@ export function addPartner(plan: Plan): Plan {
       partner_name: plan.household.partner_name || partner.name,
       members: [...plan.household.members, partner],
     },
+    spending: {
+      ...plan.spending,
+      survivor_spending_percent: plan.spending.survivor_spending_percent ?? 0.8,
+    },
   })
 }
 
@@ -289,7 +360,7 @@ export function setPartnerAge(
   if (!partner) return plan
   const nextValue = Math.round(value)
   if (field === 'current_age') {
-    const currentAge = Math.max(30, nextValue)
+    const currentAge = Math.max(18, nextValue)
     return updateMember(plan, 'partner', {
       current_age: currentAge,
       retirement_age: Math.max(partner.retirement_age ?? 65, currentAge),
@@ -307,49 +378,53 @@ export function setPartnerAge(
 }
 
 const INCOME_DEFAULTS: Record<
-  Exclude<IncomeType, 'salary'>,
-  { amount: number; startOffset: number; inflation_adjusted: boolean; label: string }
+  IncomeType,
+  { amount: number; inflation_adjusted: boolean; label: string }
 > = {
+  salary: {
+    amount: 120000,
+    inflation_adjusted: true,
+    label: 'Salary',
+  },
   social_security: {
     amount: 36000,
-    startOffset: 15,
     inflation_adjusted: true,
     label: 'Social Security',
   },
   pension: {
     amount: 24000,
-    startOffset: 13,
-    inflation_adjusted: false,
+    inflation_adjusted: true,
     label: 'Pension',
   },
   other: {
     amount: 12000,
-    startOffset: 0,
     inflation_adjusted: false,
     label: 'Other income',
   },
 }
 
-export function addIncomeStream(
-  plan: Plan,
-  type: Exclude<IncomeType, 'salary'>,
-): Plan {
+export function addIncomeStream(plan: Plan, type: IncomeType): Plan {
   const defaults = INCOME_DEFAULTS[type]
   const currentAge = primaryMember(plan).current_age
+  const retirementAge = primaryMember(plan).retirement_age ?? 65
   const stream: IncomeStream = {
-    id: `income-${type}-${Date.now()}`,
+    id: createId(`income-${type}`),
     type,
     owner: 'primary',
     annual_amount: defaults.amount,
-    start_age: Math.max(currentAge, currentAge + defaults.startOffset),
+    start_age: currentAge,
     inflation_adjusted: defaults.inflation_adjusted,
     notes: defaults.label,
+  }
+  if (type === 'salary') {
+    stream.start_age = currentAge
+    stream.end_age = Math.max(currentAge, retirementAge - 1)
   }
   if (type === 'social_security') {
     stream.start_age = Math.max(currentAge, 67)
   }
   if (type === 'pension') {
-    stream.start_age = Math.max(currentAge, primaryMember(plan).retirement_age ?? 65)
+    stream.start_age = Math.max(currentAge, retirementAge)
   }
   return touch({
     ...plan,
@@ -364,20 +439,37 @@ export function updateIncomeStream(
 ): Plan {
   return touch({
     ...plan,
-    income_streams: plan.income_streams.map((stream) =>
-      stream.id === streamId
-        ? {
-            ...stream,
-            ...patch,
-            annual_amount:
-              patch.annual_amount != null
-                ? Math.max(0, patch.annual_amount)
-                : stream.annual_amount,
-            start_age:
-              patch.start_age != null ? Math.round(patch.start_age) : stream.start_age,
-          }
-        : stream,
-    ),
+    income_streams: plan.income_streams.map((stream) => {
+      if (stream.id !== streamId) return stream
+      const next = {
+        ...stream,
+        ...patch,
+        annual_amount:
+          patch.annual_amount != null
+            ? Math.max(0, patch.annual_amount)
+            : stream.annual_amount,
+        start_age:
+          patch.start_age != null ? Math.round(patch.start_age) : stream.start_age,
+        end_age:
+          patch.end_age != null
+            ? Math.round(patch.end_age)
+            : patch.end_age === undefined && 'end_age' in patch
+              ? undefined
+              : stream.end_age,
+      }
+      if (
+        stream.type === 'social_security' &&
+        patch.start_age != null &&
+        patch.annual_amount == null
+      ) {
+        next.annual_amount = rescaleSocialSecurityBenefit(
+          stream.annual_amount,
+          stream.start_age,
+          next.start_age,
+        )
+      }
+      return next
+    }),
   })
 }
 
@@ -385,5 +477,33 @@ export function removeIncomeStream(plan: Plan, streamId: string): Plan {
   return touch({
     ...plan,
     income_streams: plan.income_streams.filter((stream) => stream.id !== streamId),
+  })
+}
+
+export function saveNamedScenario(plan: Plan, name: string): Plan {
+  const scenario: Scenario = {
+    id: createId('scenario'),
+    name: name.trim() || 'Saved scenario',
+    type: 'what_if',
+    overrides: {
+      retirement_spending:
+        plan.goals.find((goal) => goal.type === 'retirement_spending')?.annual_amount ??
+        plan.spending.retirement_baseline,
+      retirement_age: primaryMember(plan).retirement_age,
+      annual_savings: plan.annual_savings,
+    },
+  }
+  return touch({
+    ...plan,
+    scenarios: [...plan.scenarios, scenario],
+  })
+}
+
+export function removeScenario(plan: Plan, scenarioId: string): Plan {
+  return touch({
+    ...plan,
+    scenarios: plan.scenarios.filter(
+      (scenario) => scenario.id !== scenarioId || scenario.type === 'base',
+    ),
   })
 }
