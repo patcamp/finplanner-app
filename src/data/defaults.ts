@@ -1,5 +1,8 @@
-import type { Assumptions, Plan } from '../types/plan'
+import type { Assumptions, Goal, Member, Plan } from '../types/plan'
 import { DEFAULT_SCENARIOS } from './scenarios'
+
+export const REAL_RETURN_EXPLANATION =
+  'The 6.5% real return is a planning assumption for a balanced portfolio after inflation. It is not a forecast or a promised result. Year-to-year returns will vary, which is why the plan is shown as a range.'
 
 export const FIRM_DEFAULT_ASSUMPTIONS: Assumptions = {
   real_return: 0.065,
@@ -68,6 +71,91 @@ export function primaryMember(plan: Plan) {
     plan.household.members.find((member) => member.role === 'primary') ??
     plan.household.members[0]
   )
+}
+
+export function partnerMember(plan: Plan): Member | undefined {
+  return plan.household.members.find((member) => member.role === 'partner')
+}
+
+export function memberLongevity(member: Member, defaultLongevity: number): number {
+  return Math.round(member.longevity_age ?? defaultLongevity)
+}
+
+/** Convert a member's age onto the primary client's age clock. */
+export function ageOnPrimaryClock(
+  primary: Member,
+  member: Member,
+  memberAge: number,
+): number {
+  return Math.round(primary.current_age + (memberAge - member.current_age))
+}
+
+/**
+ * Primary-client age when the last household member reaches longevity.
+ * A younger partner with a long horizon extends the projection.
+ */
+export function householdHorizonAge(plan: Plan): number {
+  const primary = primaryMember(plan)
+  const defaultLongevity = plan.assumptions.longevity_default
+  let horizon = primary.current_age + 1
+
+  for (const member of plan.household.members) {
+    if (member.role === 'dependent') continue
+    const yearsLeft = Math.max(
+      1,
+      memberLongevity(member, defaultLongevity) - Math.round(member.current_age),
+    )
+    horizon = Math.max(horizon, Math.round(primary.current_age) + yearsLeft)
+  }
+
+  return horizon
+}
+
+/** Primary-client age when household savings stop: the later retirement. */
+export function householdSavingsEndAge(plan: Plan): number {
+  const primary = primaryMember(plan)
+  let endAge = Math.round(primary.retirement_age ?? 65)
+
+  for (const member of plan.household.members) {
+    if (member.role === 'dependent') continue
+    const retirementAge = Math.round(member.retirement_age ?? 65)
+    endAge = Math.max(endAge, ageOnPrimaryClock(primary, member, retirementAge))
+  }
+
+  return Math.max(endAge, Math.round(primary.current_age))
+}
+
+export function defaultCollegeTiming(currentAge: number): {
+  start_age: number
+  end_age: number
+} {
+  const start_age = Math.round(currentAge) + 6
+  return { start_age, end_age: start_age + 3 }
+}
+
+export function createCollegeGoal(plan: Plan): Goal {
+  const timing = defaultCollegeTiming(primaryMember(plan).current_age)
+  return {
+    id: 'goal-college',
+    type: 'college',
+    name: 'College',
+    priority: 'want',
+    annual_amount: 35000,
+    start_age: timing.start_age,
+    end_age: timing.end_age,
+    notes: 'Four years of college costs in today\'s dollars, starting six years from now',
+  }
+}
+
+export function createPartnerMember(plan: Plan): Member {
+  const primary = primaryMember(plan)
+  return {
+    name: plan.household.partner_name?.trim() || 'Partner',
+    current_age: Math.max(30, Math.round(primary.current_age) - 2),
+    retirement_age: 65,
+    longevity_age: plan.assumptions.longevity_default,
+    role: 'partner',
+  }
 }
 
 export function retirementSpending(plan: Plan): number {

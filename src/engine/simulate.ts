@@ -1,4 +1,9 @@
-import { primaryMember, retirementSpending } from '../data/defaults'
+import {
+  householdHorizonAge,
+  householdSavingsEndAge,
+  primaryMember,
+  retirementSpending,
+} from '../data/defaults'
 import type { Assumptions, Plan, Scenario } from '../types/plan'
 import type {
   ConfidenceBandPoint,
@@ -24,6 +29,7 @@ interface ResolvedInputs {
   plan: Plan
   currentAge: number
   retirementAge: number
+  savingsUntilAge: number
   longevityAge: number
   startingPortfolio: number
   annualSavings: number
@@ -45,14 +51,13 @@ export function resolveInputs(plan: Plan): ResolvedInputs {
   const member = primaryMember(plan)
   const currentAge = Math.round(member.current_age)
   const retirementAge = Math.round(member.retirement_age ?? 65)
-  const longevityAge = Math.round(
-    member.longevity_age ?? plan.assumptions.longevity_default,
-  )
+  const longevityAge = householdHorizonAge(plan)
 
   return {
     plan,
     currentAge,
     retirementAge: Math.max(retirementAge, currentAge),
+    savingsUntilAge: Math.max(householdSavingsEndAge(plan), currentAge),
     longevityAge: Math.max(longevityAge, currentAge + 1),
     startingPortfolio: Math.max(0, sumBuckets(plan.asset_buckets)),
     annualSavings: Math.max(0, plan.annual_savings),
@@ -67,6 +72,7 @@ function realCashFlow(inputs: ResolvedInputs, age: number, yearIndex: number): n
       plan: inputs.plan,
       currentAge: inputs.currentAge,
       retirementAge: inputs.retirementAge,
+      savingsUntilAge: inputs.savingsUntilAge,
       longevityAge: inputs.longevityAge,
       annualSavings: inputs.annualSavings,
       inflation: inputs.assumptions.inflation,
@@ -87,10 +93,20 @@ function stepPortfolio(
   return withdrawFromPortfolio(grown, -cashFlow, inputs.plan.asset_buckets)
 }
 
-function startingPortfolioAfterStress(inputs: ResolvedInputs): number {
-  if (!inputs.assumptions.sequence_stress_enabled) return inputs.startingPortfolio
+function stressStartYearIndex(inputs: ResolvedInputs): number {
+  if (!inputs.assumptions.sequence_stress_enabled) return Number.POSITIVE_INFINITY
+  if (inputs.assumptions.sequence_stress_start === 'plan_start') return 0
+  return Math.max(0, inputs.retirementAge - inputs.currentAge)
+}
+
+function applyDrawdownIfNeeded(
+  inputs: ResolvedInputs,
+  portfolio: number,
+  yearIndex: number,
+): number {
+  if (yearIndex !== stressStartYearIndex(inputs)) return portfolio
   const drawdown = inputs.assumptions.sequence_stress_drawdown ?? 0
-  return Math.max(0, inputs.startingPortfolio * (1 - drawdown))
+  return Math.max(0, portfolio * (1 - drawdown))
 }
 
 function returnForYear(
@@ -99,8 +115,9 @@ function returnForYear(
   marketReturn: number,
 ): number {
   if (!inputs.assumptions.sequence_stress_enabled) return marketReturn
+  const start = stressStartYearIndex(inputs)
   const stressYears = inputs.assumptions.sequence_stress_years ?? 0
-  if (yearIndex < stressYears) {
+  if (yearIndex >= start && yearIndex < start + stressYears) {
     return inputs.assumptions.sequence_stress_return ?? 0
   }
   return marketReturn
@@ -111,7 +128,7 @@ function projectPath(
   nextReturn: () => number,
 ): PathResult {
   const years = inputs.longevityAge - inputs.currentAge
-  const openingPortfolio = startingPortfolioAfterStress(inputs)
+  const openingPortfolio = inputs.startingPortfolio
   const values = [openingPortfolio]
   let portfolio = openingPortfolio
   let depleted = portfolio <= 0
@@ -119,6 +136,11 @@ function projectPath(
 
   for (let yearIndex = 0; yearIndex < years; yearIndex += 1) {
     const age = inputs.currentAge + yearIndex
+    portfolio = depleted ? 0 : applyDrawdownIfNeeded(inputs, portfolio, yearIndex)
+    if (!depleted && portfolio <= 0) {
+      depleted = true
+      depletionAge = age
+    }
     const cashFlow = depleted ? 0 : realCashFlow(inputs, age, yearIndex)
     const annualReturn = returnForYear(inputs, yearIndex, nextReturn())
     portfolio = depleted ? 0 : stepPortfolio(inputs, portfolio, annualReturn, cashFlow)
@@ -327,15 +349,17 @@ function extractKeyDrivers(
 
   const longevityUp = withPatchedPlan(plan, (draft) => {
     draft.assumptions.longevity_default += 2
-    const member = draft.household.members.find((item) => item.role === 'primary')
-    if (member?.longevity_age != null) member.longevity_age += 2
+    for (const member of draft.household.members) {
+      if (member.longevity_age != null) member.longevity_age += 2
+    }
   })
   const longevityDown = withPatchedPlan(plan, (draft) => {
     const next = Math.max(inputs.currentAge + 1, draft.assumptions.longevity_default - 2)
     draft.assumptions.longevity_default = next
-    const member = draft.household.members.find((item) => item.role === 'primary')
-    if (member?.longevity_age != null) {
-      member.longevity_age = Math.max(inputs.currentAge + 1, member.longevity_age - 2)
+    for (const member of draft.household.members) {
+      if (member.longevity_age != null) {
+        member.longevity_age = Math.max(member.current_age + 1, member.longevity_age - 2)
+      }
     }
   })
   probes.push({
@@ -388,10 +412,34 @@ function extractKeyDrivers(
   })
 }
 
+function supportedAnnualSpending(plan: Plan): number {
+  const endingAt = (amount: number) => {
+    const draft = withPatchedPlan(plan, (next) => {
+      setRetirementSpending(next, amount)
+    })
+    return deterministicEndingValue(draft)
+  }
+
+  if (endingAt(0) <= 0) return 0
+
+  let low = 0
+  let high = 400_000
+  if (endingAt(high) > 0) return high
+
+  for (let i = 0; i < 18; i += 1) {
+    const mid = (low + high) / 2
+    if (endingAt(mid) > 0) low = mid
+    else high = mid
+  }
+
+  return Math.round(low / 1000) * 1000
+}
+
 function buildOutcomeCopy(
   inputs: ResolvedInputs,
   trials: PathResult[],
   successRate: number,
+  supportedSpending: number,
 ): { primary_outcome: string; success_range: string } {
   const depletionAge = medianDepletionAge(trials, inputs.longevityAge)
   const funded =
@@ -400,8 +448,8 @@ function buildOutcomeCopy(
       : `Median path runs short around age ${depletionAge}.`
 
   return {
-    primary_outcome: funded,
-    success_range: `Through age ${inputs.longevityAge}, ${fundedPhrase(successRate)}.`,
+    primary_outcome: `Through age ${inputs.longevityAge}, ${fundedPhrase(successRate)}.`,
+    success_range: `${funded} The straight-line path can support about ${formatMoney(supportedSpending)} a year of retirement spending.`,
   }
 }
 
@@ -424,7 +472,8 @@ export function simulatePlan(
       .length / Math.max(1, trialResults.length)
   const meanEnding =
     endings.reduce((sum, value) => sum + value, 0) / Math.max(1, endings.length)
-  const copy = buildOutcomeCopy(inputs, trialResults, successRate)
+  const supportedSpending = supportedAnnualSpending(plan)
+  const copy = buildOutcomeCopy(inputs, trialResults, successRate, supportedSpending)
   const lastBand = bands[bands.length - 1]
 
   return {
@@ -444,6 +493,9 @@ export function simulatePlan(
     trials,
     seed,
     display_dollars: 'today',
+    planning_horizon_age: inputs.longevityAge,
+    supported_annual_spending: supportedSpending,
+    tax_basis: 'before_tax',
   }
 }
 

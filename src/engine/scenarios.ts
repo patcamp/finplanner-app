@@ -43,6 +43,9 @@ export function applyOverrides(plan: Plan, overrides: ScenarioOverrides): Plan {
   if (overrides.annual_savings != null) {
     next.annual_savings = Math.max(0, overrides.annual_savings)
   }
+  if (overrides.savings_delta != null) {
+    next.annual_savings = Math.max(0, next.annual_savings + overrides.savings_delta)
+  }
   if (member && (overrides.retirement_age != null || overrides.retirement_age_delta != null)) {
     const baseAge = member.retirement_age ?? 65
     const retirementAge = Math.max(
@@ -68,9 +71,10 @@ export function applyOverrides(plan: Plan, overrides: ScenarioOverrides): Plan {
     next.assumptions.sequence_stress_years = overrides.sequence_stress_years ?? 1
     next.assumptions.sequence_stress_drawdown = overrides.sequence_stress_drawdown ?? 0.2
     next.assumptions.sequence_stress_return = overrides.sequence_stress_return ?? 0
+    next.assumptions.sequence_stress_start = 'retirement'
     next.assumptions.firm_default_flag = false
     next.assumptions.notes =
-      'Behavioral case: a 20% decline, then cash for the stress period, then the plan assumptions resume.'
+      'Behavioral case: at the start of retirement, a 20% decline, then cash for the stress period, then the plan assumptions resume.'
   }
 
   return next

@@ -78,10 +78,15 @@ export interface Assumptions {
   sequence_stress_enabled: boolean
   /** Years of cash-like returns after a modeled drawdown. */
   sequence_stress_years?: number
-  /** Immediate portfolio decline applied when sequence stress is on. */
+  /** Portfolio decline applied when sequence stress is on. */
   sequence_stress_drawdown?: number
   /** Real return earned while the plan is in cash. */
   sequence_stress_return?: number
+  /**
+   * When the behavioral drop is applied.
+   * `retirement` waits until retirement withdrawals begin.
+   */
+  sequence_stress_start?: 'plan_start' | 'retirement'
   notes: string
   firm_default_flag: boolean
 }
@@ -92,6 +97,7 @@ export interface ScenarioOverrides {
   retirement_age?: number
   retirement_age_delta?: number
   annual_savings?: number
+  savings_delta?: number
   real_return?: number
   volatility?: number
   inflation?: number

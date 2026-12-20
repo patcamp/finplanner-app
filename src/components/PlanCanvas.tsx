@@ -1,9 +1,12 @@
 import {
   FIRM_DEFAULT_ASSUMPTIONS,
+  REAL_RETURN_EXPLANATION,
+  householdHorizonAge,
   portfolioValue,
   primaryMember,
   retirementSpending,
 } from '../data/defaults'
+import { formatMeetingDate } from '../lib/dates'
 import { formatMoney, formatMoneyExact, formatPercent } from '../lib/format'
 import {
   resetAssumptions,
@@ -19,6 +22,8 @@ import type { ResultSummary } from '../types/result'
 import { BehavioralCompare } from './BehavioralCompare'
 import { FanChart } from './FanChart'
 import { GoalsAndBuckets } from './GoalsAndBuckets'
+import { HouseholdPanel } from './HouseholdPanel'
+import { IncomePanel } from './IncomePanel'
 import { ScenarioBar } from './ScenarioBar'
 import { SliderField } from './SliderField'
 
@@ -31,6 +36,7 @@ interface PlanCanvasProps {
   onScenarioChange: (scenarioId: string) => void
   onMeetingMode: () => void
   onPrint: () => void
+  onResetPlan: () => void
 }
 
 export function PlanCanvas({
@@ -42,6 +48,7 @@ export function PlanCanvas({
   onScenarioChange,
   onMeetingMode,
   onPrint,
+  onResetPlan,
 }: PlanCanvasProps) {
   const member = primaryMember(plan)
   const currentAge = member.current_age
@@ -50,8 +57,13 @@ export function PlanCanvas({
   const spending = retirementSpending(plan)
   const goal = plan.goals.find((item) => item.type === 'retirement_spending')
   const snapshot = result.assumption_snapshot
+  const horizonAge = result.planning_horizon_age ?? householdHorizonAge(plan)
   const activeScenario =
     scenarios.find((scenario) => scenario.id === activeScenarioId) ?? scenarios[0]
+  const partnerName = plan.household.partner_name?.trim()
+  const householdLabel = partnerName
+    ? `${plan.household.primary_client_name} and ${partnerName}`
+    : plan.household.primary_client_name
 
   return (
     <div className="canvas">
@@ -60,12 +72,20 @@ export function PlanCanvas({
           <p className="eyebrow">Goals-first planning</p>
           <h1>Plan Canvas</h1>
           <p className="lede">
-            {plan.household.primary_client_name}: {goal?.name ?? 'Retirement lifestyle'}.
-            The figures below are a range in today&apos;s dollars, based on the
-            assumptions beside them.
+            {householdLabel}: {goal?.name ?? 'Retirement lifestyle'}.
+            The figures below ask whether the goals stay funded, then show a
+            before-tax range in today&apos;s dollars based on the assumptions beside
+            them.
+          </p>
+          <p className="print-only print-meta">
+            {householdLabel} · {goal?.name ?? 'Retirement lifestyle'} ·{' '}
+            {formatMeetingDate(plan.household.meeting_date)}
           </p>
         </div>
         <div className="header-actions no-print">
+          <button type="button" className="text-button" onClick={onResetPlan}>
+            Reset to sample plan
+          </button>
           <button type="button" className="text-button" onClick={onPrint}>
             Print summary
           </button>
@@ -84,6 +104,8 @@ export function PlanCanvas({
       {result.behavioral_delta ? (
         <BehavioralCompare delta={result.behavioral_delta} />
       ) : null}
+
+      <HouseholdPanel plan={plan} onPlanChange={onPlanChange} />
 
       <div className="canvas__grid">
         <section className="panel no-print" aria-labelledby="inputs-heading">
@@ -144,18 +166,29 @@ export function PlanCanvas({
         </section>
 
         <section className="panel panel--outcome" aria-labelledby="outcome-heading">
-          <p className="eyebrow">{activeScenario?.name ?? 'Base plan'}</p>
-          <h2 id="outcome-heading">Outcome range</h2>
+          <p className="eyebrow">{activeScenario?.name ?? 'Base plan'} · Before tax</p>
+          <h2 id="outcome-heading">Goals through the horizon</h2>
+          <p className="outcome-funded">{result.primary_outcome}</p>
           <p className="outcome-range">
-            {formatMoney(result.ending_range_low)}
-            <span> to </span>
-            {formatMoney(result.ending_range_high)}
+            {formatMoney(result.supported_annual_spending)}
+            <span> / year</span>
           </p>
           <p className="outcome-caption">
-            Ending portfolio, middle half of {result.trials} paths, today&apos;s dollars
+            Retirement spending the straight-line path can support, today&apos;s
+            dollars, before tax
           </p>
-          <p className="outcome-primary">{result.primary_outcome}</p>
           <p className="outcome-support">{result.success_range}</p>
+          <p className="outcome-secondary-range">
+            Ending portfolio, middle half of {result.trials} paths:{' '}
+            {formatMoney(result.ending_range_low)} to {formatMoney(result.ending_range_high)}
+          </p>
+          <div className="outcome-assumptions">
+            <p>
+              Real return {formatPercent(snapshot.real_return)} · Inflation{' '}
+              {formatPercent(snapshot.inflation)} · Plan through age {horizonAge}
+            </p>
+            <p>{REAL_RETURN_EXPLANATION}</p>
+          </div>
           <FanChart bands={result.confidence_band} trajectory={result.trajectory} />
           <dl className="outcome-stats">
             <div>
@@ -188,6 +221,7 @@ export function PlanCanvas({
             max={0.1}
             step={0.001}
             displayValue={formatPercent(plan.assumptions.real_return)}
+            hint={REAL_RETURN_EXPLANATION}
             onChange={(value) =>
               onPlanChange(setAssumption(plan, 'real_return', value))
             }
@@ -224,6 +258,7 @@ export function PlanCanvas({
             max={105}
             step={1}
             displayValue={`Age ${plan.assumptions.longevity_default}`}
+            hint={`Household plan-through age on the primary clock: ${horizonAge}.`}
             onChange={(value) =>
               onPlanChange(setAssumption(plan, 'longevity_default', value))
             }
@@ -236,6 +271,8 @@ export function PlanCanvas({
           </p>
         </section>
       </div>
+
+      <IncomePanel plan={plan} onPlanChange={onPlanChange} />
 
       <GoalsAndBuckets plan={plan} onPlanChange={onPlanChange} />
 
@@ -275,8 +312,8 @@ export function PlanCanvas({
             <dd>{formatPercent(snapshot.inflation)}</dd>
           </div>
           <div>
-            <dt>Longevity</dt>
-            <dd>Age {snapshot.longevity_default}</dd>
+            <dt>Plan through</dt>
+            <dd>Age {horizonAge}</dd>
           </div>
           <div>
             <dt>Paths</dt>
@@ -289,11 +326,14 @@ export function PlanCanvas({
         </dl>
         {snapshot.sequence_stress_enabled ? (
           <p className="assumption-note">
-            Sequence stress is on: a{' '}
+            Sequence stress is on at the start of retirement: a{' '}
             {formatPercent(snapshot.sequence_stress_drawdown ?? 0)} decline, then{' '}
             {snapshot.sequence_stress_years ?? 0} year in cash.
           </p>
         ) : null}
+        <p className="assumption-note">
+          Results are before tax. {REAL_RETURN_EXPLANATION}
+        </p>
         <p className="assumption-note">{snapshot.notes}</p>
       </section>
     </div>

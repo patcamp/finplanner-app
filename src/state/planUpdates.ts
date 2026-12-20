@@ -1,9 +1,19 @@
 import {
   assumptionsMatchFirmDefaults,
+  createPartnerMember,
   FIRM_DEFAULT_ASSUMPTIONS,
+  partnerMember,
   portfolioValue,
+  primaryMember,
 } from '../data/defaults'
-import type { AssetBucketType, Goal, Plan } from '../types/plan'
+import type {
+  AssetBucketType,
+  Goal,
+  IncomeStream,
+  IncomeType,
+  Member,
+  Plan,
+} from '../types/plan'
 
 function touch(plan: Plan): Plan {
   return { ...plan, updated_at: new Date().toISOString() }
@@ -150,9 +160,7 @@ export function setGoalAmount(plan: Plan, goalId: string, amount: number): Plan 
 }
 
 export function resetAssumptions(plan: Plan): Plan {
-  const currentAge =
-    plan.household.members.find((member) => member.role === 'primary')
-      ?.current_age ?? 0
+  const currentAge = primaryMember(plan)?.current_age ?? 0
   return touch({
     ...plan,
     assumptions: {
@@ -162,5 +170,220 @@ export function resetAssumptions(plan: Plan): Plan {
         currentAge + 1,
       ),
     },
+  })
+}
+
+export function setClientName(plan: Plan, name: string): Plan {
+  const members = plan.household.members.map((member) =>
+    member.role === 'primary' ? { ...member, name: name.trim() || member.name } : member,
+  )
+  return touch({
+    ...plan,
+    household: {
+      ...plan.household,
+      primary_client_name: name,
+      members,
+    },
+  })
+}
+
+export function setPartnerName(plan: Plan, name: string): Plan {
+  const members = plan.household.members.map((member) =>
+    member.role === 'partner' ? { ...member, name: name.trim() || member.name } : member,
+  )
+  return touch({
+    ...plan,
+    household: {
+      ...plan.household,
+      partner_name: name,
+      members,
+    },
+  })
+}
+
+export function setMeetingDate(plan: Plan, meetingDate: string): Plan {
+  return touch({
+    ...plan,
+    household: { ...plan.household, meeting_date: meetingDate },
+  })
+}
+
+export function setGoalName(plan: Plan, goalId: string, name: string): Plan {
+  return touch({
+    ...plan,
+    goals: plan.goals.map((goal) =>
+      goal.id === goalId ? { ...goal, name } : goal,
+    ),
+  })
+}
+
+export function setGoalTiming(
+  plan: Plan,
+  goalId: string,
+  timing: { start_age?: number; end_age?: number },
+): Plan {
+  return touch({
+    ...plan,
+    goals: plan.goals.map((goal) => {
+      if (goal.id !== goalId) return goal
+      const start =
+        timing.start_age != null ? Math.round(timing.start_age) : goal.start_age
+      const end = timing.end_age != null ? Math.round(timing.end_age) : goal.end_age
+      const nextStart = start
+      const nextEnd =
+        end != null && nextStart != null ? Math.max(end, nextStart) : end
+      return { ...goal, start_age: nextStart, end_age: nextEnd }
+    }),
+  })
+}
+
+function updateMember(
+  plan: Plan,
+  role: Member['role'],
+  patch: Partial<Member>,
+): Plan {
+  return touch({
+    ...plan,
+    household: {
+      ...plan.household,
+      members: plan.household.members.map((member) =>
+        member.role === role ? { ...member, ...patch } : member,
+      ),
+    },
+  })
+}
+
+export function addPartner(plan: Plan): Plan {
+  if (partnerMember(plan)) return plan
+  const partner = createPartnerMember(plan)
+  return touch({
+    ...plan,
+    household: {
+      ...plan.household,
+      partner_name: plan.household.partner_name || partner.name,
+      members: [...plan.household.members, partner],
+    },
+  })
+}
+
+export function removePartner(plan: Plan): Plan {
+  return touch({
+    ...plan,
+    household: {
+      ...plan.household,
+      partner_name: undefined,
+      members: plan.household.members.filter((member) => member.role !== 'partner'),
+    },
+    income_streams: plan.income_streams.map((stream) =>
+      stream.owner === 'partner' ? { ...stream, owner: 'primary' } : stream,
+    ),
+  })
+}
+
+export function setPartnerAge(
+  plan: Plan,
+  field: 'current_age' | 'retirement_age' | 'longevity_age',
+  value: number,
+): Plan {
+  const partner = partnerMember(plan)
+  if (!partner) return plan
+  const nextValue = Math.round(value)
+  if (field === 'current_age') {
+    const currentAge = Math.max(30, nextValue)
+    return updateMember(plan, 'partner', {
+      current_age: currentAge,
+      retirement_age: Math.max(partner.retirement_age ?? 65, currentAge),
+      longevity_age: Math.max(partner.longevity_age ?? plan.assumptions.longevity_default, currentAge + 1),
+    })
+  }
+  if (field === 'retirement_age') {
+    return updateMember(plan, 'partner', {
+      retirement_age: Math.max(nextValue, partner.current_age),
+    })
+  }
+  return updateMember(plan, 'partner', {
+    longevity_age: Math.max(nextValue, partner.current_age + 1),
+  })
+}
+
+const INCOME_DEFAULTS: Record<
+  Exclude<IncomeType, 'salary'>,
+  { amount: number; startOffset: number; inflation_adjusted: boolean; label: string }
+> = {
+  social_security: {
+    amount: 36000,
+    startOffset: 15,
+    inflation_adjusted: true,
+    label: 'Social Security',
+  },
+  pension: {
+    amount: 24000,
+    startOffset: 13,
+    inflation_adjusted: false,
+    label: 'Pension',
+  },
+  other: {
+    amount: 12000,
+    startOffset: 0,
+    inflation_adjusted: false,
+    label: 'Other income',
+  },
+}
+
+export function addIncomeStream(
+  plan: Plan,
+  type: Exclude<IncomeType, 'salary'>,
+): Plan {
+  const defaults = INCOME_DEFAULTS[type]
+  const currentAge = primaryMember(plan).current_age
+  const stream: IncomeStream = {
+    id: `income-${type}-${Date.now()}`,
+    type,
+    owner: 'primary',
+    annual_amount: defaults.amount,
+    start_age: Math.max(currentAge, currentAge + defaults.startOffset),
+    inflation_adjusted: defaults.inflation_adjusted,
+    notes: defaults.label,
+  }
+  if (type === 'social_security') {
+    stream.start_age = Math.max(currentAge, 67)
+  }
+  if (type === 'pension') {
+    stream.start_age = Math.max(currentAge, primaryMember(plan).retirement_age ?? 65)
+  }
+  return touch({
+    ...plan,
+    income_streams: [...plan.income_streams, stream],
+  })
+}
+
+export function updateIncomeStream(
+  plan: Plan,
+  streamId: string,
+  patch: Partial<IncomeStream>,
+): Plan {
+  return touch({
+    ...plan,
+    income_streams: plan.income_streams.map((stream) =>
+      stream.id === streamId
+        ? {
+            ...stream,
+            ...patch,
+            annual_amount:
+              patch.annual_amount != null
+                ? Math.max(0, patch.annual_amount)
+                : stream.annual_amount,
+            start_age:
+              patch.start_age != null ? Math.round(patch.start_age) : stream.start_age,
+          }
+        : stream,
+    ),
+  })
+}
+
+export function removeIncomeStream(plan: Plan, streamId: string): Plan {
+  return touch({
+    ...plan,
+    income_streams: plan.income_streams.filter((stream) => stream.id !== streamId),
   })
 }

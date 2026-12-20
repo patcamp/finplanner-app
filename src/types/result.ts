@@ -54,4 +54,9 @@ export interface ResultSummary {
   trials: number
   seed: number
   display_dollars: 'today'
+  /** Primary-client age at the end of the household horizon. */
+  planning_horizon_age: number
+  /** Straight-line retirement spending the plan can support, today's dollars. */
+  supported_annual_spending: number
+  tax_basis: 'before_tax'
 }

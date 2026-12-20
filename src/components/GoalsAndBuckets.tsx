@@ -1,9 +1,11 @@
-import { portfolioValue } from '../data/defaults'
+import { createCollegeGoal, portfolioValue } from '../data/defaults'
 import { formatMoneyExact } from '../lib/format'
 import {
   removeGoal,
   setBucketValue,
   setGoalAmount,
+  setGoalName,
+  setGoalTiming,
   upsertGoal,
 } from '../state/planUpdates'
 import type { AssetBucketType, Goal, Plan } from '../types/plan'
@@ -19,20 +21,6 @@ const BUCKET_LABELS: Record<AssetBucketType, string> = {
   tax_deferred: 'Tax-deferred',
   tax_free: 'Tax-free',
   other: 'Other',
-}
-
-function collegeGoal(plan: Plan): Goal {
-  const age = plan.household.members[0]?.current_age ?? 52
-  return {
-    id: 'goal-college',
-    type: 'college',
-    name: 'College',
-    priority: 'want',
-    annual_amount: 35000,
-    start_age: age,
-    end_age: age + 3,
-    notes: 'Four years of college costs in today\'s dollars',
-  }
 }
 
 function legacyGoal(plan: Plan): Goal {
@@ -51,6 +39,7 @@ export function GoalsAndBuckets({ plan, onPlanChange }: GoalsAndBucketsProps) {
   const college = plan.goals.find((goal) => goal.id === 'goal-college')
   const legacy = plan.goals.find((goal) => goal.id === 'goal-legacy')
   const bucketTypes: AssetBucketType[] = ['taxable', 'tax_deferred', 'tax_free']
+  const currentAge = plan.household.members[0]?.current_age ?? 52
 
   return (
     <section className="panel panel--ownership no-print" aria-labelledby="goals-heading">
@@ -58,7 +47,7 @@ export function GoalsAndBuckets({ plan, onPlanChange }: GoalsAndBucketsProps) {
       <p className="lede">
         Retirement stays the primary goal. Additional goals are withdrawn in the
         years they are active. Account buckets are shown separately and summed
-        for the projection.
+        for the projection. Figures are before tax.
       </p>
 
       <ul className="goal-list">
@@ -76,16 +65,69 @@ export function GoalsAndBuckets({ plan, onPlanChange }: GoalsAndBucketsProps) {
               {goal.type !== 'legacy' && goal.end_age != null ? ` through age ${goal.end_age}` : ''}
             </p>
             {goal.type !== 'retirement_spending' ? (
-              <SliderField
-                id={`goal-${goal.id}`}
-                label={`${goal.name} amount`}
-                value={goal.annual_amount}
-                min={0}
-                max={goal.type === 'legacy' ? 1000000 : 80000}
-                step={1000}
-                displayValue={formatMoneyExact(goal.annual_amount)}
-                onChange={(value) => onPlanChange(setGoalAmount(plan, goal.id, value))}
-              />
+              <>
+                <label className="text-field">
+                  <span>{goal.name} wording</span>
+                  <input
+                    type="text"
+                    value={goal.name}
+                    onChange={(event) =>
+                      onPlanChange(setGoalName(plan, goal.id, event.target.value))
+                    }
+                  />
+                </label>
+                <SliderField
+                  id={`goal-${goal.id}`}
+                  label={`${goal.name} amount`}
+                  value={goal.annual_amount}
+                  min={0}
+                  max={goal.type === 'legacy' ? 1000000 : 80000}
+                  step={1000}
+                  displayValue={formatMoneyExact(goal.annual_amount)}
+                  onChange={(value) => onPlanChange(setGoalAmount(plan, goal.id, value))}
+                />
+                {goal.type === 'legacy' ? (
+                  <SliderField
+                    id={`goal-end-${goal.id}`}
+                    label={`${goal.name} age`}
+                    value={goal.end_age ?? plan.assumptions.longevity_default}
+                    min={currentAge}
+                    max={105}
+                    step={1}
+                    displayValue={`Age ${goal.end_age ?? plan.assumptions.longevity_default}`}
+                    onChange={(value) =>
+                      onPlanChange(setGoalTiming(plan, goal.id, { end_age: value }))
+                    }
+                  />
+                ) : (
+                  <>
+                    <SliderField
+                      id={`goal-start-${goal.id}`}
+                      label={`${goal.name} start age`}
+                      value={goal.start_age ?? currentAge}
+                      min={currentAge}
+                      max={90}
+                      step={1}
+                      displayValue={`Age ${goal.start_age ?? currentAge}`}
+                      onChange={(value) =>
+                        onPlanChange(setGoalTiming(plan, goal.id, { start_age: value }))
+                      }
+                    />
+                    <SliderField
+                      id={`goal-end-${goal.id}`}
+                      label={`${goal.name} end age`}
+                      value={goal.end_age ?? (goal.start_age ?? currentAge) + 3}
+                      min={goal.start_age ?? currentAge}
+                      max={95}
+                      step={1}
+                      displayValue={`Age ${goal.end_age ?? (goal.start_age ?? currentAge) + 3}`}
+                      onChange={(value) =>
+                        onPlanChange(setGoalTiming(plan, goal.id, { end_age: value }))
+                      }
+                    />
+                  </>
+                )}
+              </>
             ) : null}
           </li>
         ))}
@@ -104,7 +146,7 @@ export function GoalsAndBuckets({ plan, onPlanChange }: GoalsAndBucketsProps) {
           <button
             type="button"
             className="text-button"
-            onClick={() => onPlanChange(upsertGoal(plan, collegeGoal(plan)))}
+            onClick={() => onPlanChange(upsertGoal(plan, createCollegeGoal(plan)))}
           >
             Add college goal
           </button>
@@ -149,8 +191,8 @@ export function GoalsAndBuckets({ plan, onPlanChange }: GoalsAndBucketsProps) {
         })}
       </div>
       <p className="assumption-note">
-        Combined portfolio: {formatMoneyExact(portfolioValue(plan))}. Taxes and
-        withdrawal order are not applied yet.
+        Combined portfolio: {formatMoneyExact(portfolioValue(plan))}. Results are
+        before tax. Withdrawal order is not applied yet.
       </p>
     </section>
   )

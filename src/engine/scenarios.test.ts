@@ -49,7 +49,26 @@ describe('scenarios', () => {
       result.behavioral_delta?.base_range_high ?? 0,
     )
     expect(result.behavioral_delta?.median_ending_delta ?? 0).toBeLessThan(0)
-    expect(result.trajectory[0]?.portfolio_value).toBe(1_440_000)
+    expect(result.trajectory[0]?.portfolio_value).toBe(1_800_000)
+    const beforeDrop = result.trajectory.find((point) => point.age === 65)
+    const afterDrop = result.trajectory.find((point) => point.age === 66)
+    expect(beforeDrop).toBeDefined()
+    expect(afterDrop).toBeDefined()
+    expect(afterDrop!.portfolio_value).toBeLessThan(beforeDrop!.portfolio_value * 0.85)
+  })
+
+  it('raises the ending value when the save-more what-if is applied', () => {
+    const plan = createSamplePlan()
+    const base = simulateScenario(plan, findScenario(plan, 'scenario-base'), {
+      trials: 40,
+      seed: DEFAULT_SEED,
+    })
+    const saveMore = simulateScenario(plan, findScenario(plan, 'scenario-save-more'), {
+      trials: 40,
+      seed: DEFAULT_SEED,
+    })
+
+    expect(saveMore.median_ending_value).toBeGreaterThan(base.median_ending_value)
   })
 })
 
@@ -79,5 +98,23 @@ describe('multi-goal and buckets', () => {
     expect(deterministicEndingValue(plan)).toBeLessThan(
       deterministicEndingValue(createSamplePlan()),
     )
+  })
+
+  it('uses delayed default timing for a college goal', () => {
+    const plan = createSamplePlan()
+    const college = {
+      id: 'goal-college',
+      type: 'college' as const,
+      name: 'College',
+      priority: 'want' as const,
+      annual_amount: 35000,
+      start_age: 58,
+      end_age: 61,
+    }
+    plan.goals.push(college)
+
+    expect(goalWithdrawals(plan, 52, 95)).toBe(0)
+    expect(goalWithdrawals(plan, 58, 95)).toBe(35000)
+    expect(goalWithdrawals(plan, 62, 95)).toBe(0)
   })
 })

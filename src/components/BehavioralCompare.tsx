@@ -10,9 +10,9 @@ export function BehavioralCompare({ delta }: BehavioralCompareProps) {
     <section className="panel panel--behavior" aria-labelledby="behavior-heading">
       <h2 id="behavior-heading">Cost of going to cash</h2>
       <p className="lede">
-        This case assumes a 20% decline, then one year in cash, then a return to
-        the plan assumptions. It is a comparison, not a forecast of what someone
-        should do.
+        This case assumes a 20% decline at the start of retirement, then one year
+        in cash, then a return to the plan assumptions. It is a comparison, not a
+        forecast of what someone should do. Figures are before tax.
       </p>
       <div className="compare-grid">
         <div>

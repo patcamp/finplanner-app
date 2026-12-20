@@ -26,6 +26,12 @@ export const DEFAULT_SCENARIOS: Scenario[] = [
     overrides: { retirement_age_delta: 2 },
   },
   {
+    id: 'scenario-save-more',
+    name: 'Save $5k more',
+    type: 'what_if',
+    overrides: { savings_delta: 5000 },
+  },
+  {
     id: 'scenario-go-to-cash',
     name: 'Go to cash after a drop',
     type: 'behavioral',

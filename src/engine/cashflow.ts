@@ -1,10 +1,15 @@
-import { primaryMember, retirementSpending } from '../data/defaults'
-import type { Goal, Plan } from '../types/plan'
+import {
+  partnerMember,
+  primaryMember,
+  retirementSpending,
+} from '../data/defaults'
+import type { Goal, IncomeStream, Plan } from '../types/plan'
 
 export interface CashFlowContext {
   plan: Plan
   currentAge: number
   retirementAge: number
+  savingsUntilAge: number
   longevityAge: number
   annualSavings: number
   inflation: number
@@ -53,11 +58,30 @@ export function goalWithdrawals(plan: Plan, age: number, longevityAge: number): 
   return total
 }
 
-function realIncome(plan: Plan, age: number, yearIndex: number, inflation: number): number {
+function ownerAgeForStream(plan: Plan, stream: IncomeStream, primaryAge: number): number {
+  const primary = primaryMember(plan)
+  const partner = partnerMember(plan)
+  const owner =
+    stream.owner === 'partner'
+      ? partner
+      : stream.owner && stream.owner !== 'primary'
+        ? plan.household.members.find((member) => member.name === stream.owner)
+        : primary
+
+  if (!owner) return primaryAge
+  return owner.current_age + (primaryAge - primary.current_age)
+}
+
+export function realIncome(
+  plan: Plan,
+  age: number,
+  yearIndex: number,
+  inflation: number,
+): number {
   return plan.income_streams.reduce((sum, stream) => {
-    if (age < stream.start_age) return sum
-    if (stream.inflation_adjusted) return sum + stream.annual_amount
-    return sum + stream.annual_amount / (1 + inflation) ** yearIndex
+    if (ownerAgeForStream(plan, stream, age) < stream.start_age) return sum
+    if (stream.inflation_adjusted) return sum + Math.max(0, stream.annual_amount)
+    return sum + Math.max(0, stream.annual_amount) / (1 + inflation) ** yearIndex
   }, 0)
 }
 
@@ -74,7 +98,7 @@ export function annualCashFlow(
   const income = realIncome(context.plan, age, yearIndex, context.inflation)
   const withdrawals = goalWithdrawals(context.plan, age, context.longevityAge)
   const savings =
-    age < context.retirementAge
+    age < context.savingsUntilAge
       ? context.annualSavings / (1 + context.inflation) ** yearIndex
       : 0
 

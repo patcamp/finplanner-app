@@ -29,6 +29,9 @@ describe('simulatePlan', () => {
     expect(result.trajectory[0]?.portfolio_value).toBe(1_800_000)
     expect(result.behavioral_delta).toBeNull()
     expect(result.primary_outcome.length).toBeGreaterThan(0)
+    expect(result.tax_basis).toBe('before_tax')
+    expect(result.planning_horizon_age).toBe(plan.assumptions.longevity_default)
+    expect(result.supported_annual_spending).toBeGreaterThan(0)
   })
 
   it('is deterministic for the same seed and inputs', () => {

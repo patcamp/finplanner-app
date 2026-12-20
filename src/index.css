@@ -167,6 +167,15 @@ h2 {
   accent-color: var(--navy);
 }
 
+.outcome-funded,
+.meeting__funded {
+  margin: 0 0 12px;
+  color: var(--navy);
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 700;
+}
+
 .outcome-range {
   margin: 0;
   color: var(--navy);
@@ -192,6 +201,31 @@ h2 {
 
 .outcome-support {
   margin: 0 0 18px;
+}
+
+.outcome-secondary-range {
+  margin: 0 0 12px;
+  color: var(--near-black);
+}
+
+.outcome-assumptions {
+  margin: 0 0 16px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.outcome-assumptions p {
+  margin: 0 0 6px;
+}
+
+.print-only {
+  display: none;
+}
+
+.print-meta {
+  margin: 12px 0 0;
+  color: var(--navy);
+  font-weight: 700;
 }
 
 .outcome-stats,
@@ -407,8 +441,51 @@ h2 {
   margin: 0 0 16px;
 }
 
-.panel--ownership {
+.panel--ownership,
+.canvas > .panel {
   margin-top: 16px;
+}
+
+h3 {
+  margin: 0 0 12px;
+  color: var(--navy);
+  font-size: 18px;
+}
+
+.text-field,
+.checkbox-field {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.text-field span,
+.checkbox-field span {
+  color: var(--text-secondary);
+  font-family: var(--label);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.text-field input,
+.text-field select {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--navy);
+  background: white;
+}
+
+.checkbox-field {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+
+.partner-block {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 
 .compare-grid {
@@ -534,6 +611,19 @@ h2 {
   font-weight: 700;
 }
 
+.meeting__range span {
+  color: var(--text-secondary);
+  font-size: 28px;
+  font-weight: 400;
+}
+
+.meeting__sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 8px 0 20px;
+}
+
 .meeting__outcome {
   margin: 0 0 8px;
   font-size: 22px;
@@ -614,6 +704,10 @@ h2 {
   .meeting h1 {
     font-size: 36px;
   }
+
+  .meeting__sliders {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media print {
@@ -625,8 +719,13 @@ h2 {
   .scenario-bar,
   .panel--ownership,
   .header-actions,
-  .meeting__actions {
+  .meeting__actions,
+  .meeting__sliders {
     display: none !important;
+  }
+
+  .print-only {
+    display: block;
   }
 
   .canvas,
