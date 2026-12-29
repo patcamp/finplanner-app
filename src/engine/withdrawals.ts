@@ -206,13 +206,68 @@ function proportionalWithdraw(sleeves: SleeveBalances, need: number): Withdrawal
   }
 }
 
+function bracketFillWithdraw(
+  sleeves: SleeveBalances,
+  need: number,
+  ordinaryRoom: number,
+): WithdrawalResult {
+  const result: WithdrawalResult = {
+    sleeves,
+    cashTaken: 0,
+    taxableTaken: 0,
+    traditionalTaken: 0,
+    rothTaken: 0,
+    hsaTaken: 0,
+    collegeTaken: 0,
+    realizedGains: 0,
+    unmet: need,
+  }
+  let remaining = Math.max(0, need)
+
+  const cash = takeFrom(sleeves.cash, remaining)
+  sleeves.cash = cash.left
+  result.cashTaken = cash.taken
+  remaining = cash.remainingNeed
+
+  // Use traditional dollars while the chosen ordinary bracket still has room.
+  const fill = takeFrom(sleeves.traditional, Math.min(remaining, Math.max(0, ordinaryRoom)))
+  sleeves.traditional = fill.left
+  result.traditionalTaken = fill.taken
+  remaining -= fill.taken
+
+  const taxable = realizeTaxable(sleeves, remaining)
+  result.taxableTaken = taxable.taken
+  result.realizedGains += taxable.gains
+  remaining -= taxable.taken
+
+  const traditional = takeFrom(sleeves.traditional, remaining)
+  sleeves.traditional = traditional.left
+  result.traditionalTaken += traditional.taken
+  remaining = traditional.remainingNeed
+
+  const roth = takeFrom(sleeves.roth, remaining)
+  sleeves.roth = roth.left
+  result.rothTaken = roth.taken
+  remaining = roth.remainingNeed
+
+  const hsa = takeFrom(sleeves.hsa, remaining)
+  sleeves.hsa = hsa.left
+  result.hsaTaken = hsa.taken
+  remaining = hsa.remainingNeed
+
+  result.unmet = remaining
+  return result
+}
+
 export function withdrawFromSleeves(
   sleeves: SleeveBalances,
   need: number,
   strategy: WithdrawalStrategy,
+  ordinaryRoom = 0,
 ): WithdrawalResult {
   const next = { ...sleeves }
   if (strategy === 'proportional') return proportionalWithdraw(next, need)
+  if (strategy === 'bracket_fill') return bracketFillWithdraw(next, need, ordinaryRoom)
   return conventionalWithdraw(next, need)
 }
 

@@ -463,7 +463,7 @@ export function PlanWorkspace({
                   <p>{formatMoney(result.estate.taxableEstate)}</p>
                 </div>
                 <div>
-                  <p className="eyebrow">Federal exemption used</p>
+                  <p className="eyebrow">Federal exemption available</p>
                   <p>{formatMoney(result.estate.federalExemption)}</p>
                 </div>
                 <div>

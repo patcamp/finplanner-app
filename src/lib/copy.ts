@@ -5,7 +5,7 @@ export function fundedShareLabel(rate: number): string {
 }
 
 export function supportedSpendingLabel(amount: number, aboveBound: boolean, bound: number): string {
-  if (aboveBound) return `Above ${formatMoney(bound)}`
+  if (aboveBound) return `More than ${formatMoney(bound)}`
   return formatMoney(amount)
 }
 
