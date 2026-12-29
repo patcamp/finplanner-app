@@ -170,6 +170,13 @@ export function incomeBreakdown(
     else breakdown.other_income += amount
   }
 
+  for (const property of plan.real_estate ?? []) {
+    if (property.kind === 'rental') breakdown.other_income += Math.max(0, property.annual_net_income)
+  }
+  for (const business of plan.businesses ?? []) {
+    breakdown.other_income += Math.max(0, business.annual_income)
+  }
+
   const retirementAge = primaryMember(plan).retirement_age ?? 65
   if (age > (firstDeathPrimaryAge(plan) ?? Number.POSITIVE_INFINITY)) {
     const claimed = plan.income_streams
@@ -183,8 +190,6 @@ export function incomeBreakdown(
     breakdown.social_security +
     breakdown.pension +
     breakdown.other_income
-  // Before retirement, salary stays outside the portfolio and savings is the contribution.
-  // Once retirement withdrawals begin, any remaining salary offsets spending.
   breakdown.portfolio_income =
     breakdown.social_security +
     breakdown.pension +
@@ -202,11 +207,6 @@ export function realIncome(
   return incomeBreakdown(plan, age, yearIndex, inflation).portfolio_income
 }
 
-/**
- * Net portfolio cash flow for the year that begins at `age`, in today's dollars.
- * Working years add savings. Retirement income offsets spending. Surplus income
- * is added to the portfolio.
- */
 export function annualCashFlow(
   context: CashFlowContext,
   age: number,
@@ -262,6 +262,15 @@ export function cashFlowForYear(
     portfolio_contribution: net > 0 ? net : 0,
     ending_balance: endingBalance,
     survivor: survivorFactor(plan, age) < 1,
+    federal_tax: 0,
+    state_tax: 0,
+    niit: 0,
+    irmaa: 0,
+    total_tax: 0,
+    rmd: 0,
+    qcd: 0,
+    roth_conversion: 0,
+    realized_gains: 0,
   }
 }
 

@@ -192,7 +192,7 @@ describe('behavioral timing', () => {
       includeDrivers: false,
     })
 
-    expect(result.trajectory[0]?.portfolio_value).toBe(1_550_000)
+    expect(result.trajectory[0]?.portfolio_value).toBe(1_890_000)
     const stressedAtRetirement = result.trajectory.find((point) => point.age === 66)
     const baseAtRetirement = base.trajectory.find((point) => point.age === 66)
     expect(stressedAtRetirement?.portfolio_value ?? 0).toBeLessThan(

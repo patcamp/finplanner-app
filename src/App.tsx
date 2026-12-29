@@ -10,7 +10,7 @@ import { useClientBook } from './hooks/useClientBook'
 import { useHashRoute } from './hooks/useHashRoute'
 import { useSimulation } from './hooks/useSimulation'
 
-const BASE_OPTIONS = { includeDrivers: false } as const
+const BASE_OPTIONS = { includeDrivers: true } as const
 
 export default function App() {
   const [route, navigate] = useHashRoute()
@@ -60,6 +60,10 @@ export default function App() {
           onImport={store.importJson}
           onRestoreSample={() => {
             const id = store.restoreSample()
+            navigate({ name: 'plan', clientId: id })
+          }}
+          onRestoreHnwSample={() => {
+            const id = store.restoreHnwSample()
             navigate({ name: 'plan', clientId: id })
           }}
         />

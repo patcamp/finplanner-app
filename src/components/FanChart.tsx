@@ -87,24 +87,34 @@ export function FanChart({
   compact = false,
 }: FanChartProps) {
   const [hoverAge, setHoverAge] = useState<number | null>(null)
+  const [focusMedian, setFocusMedian] = useState(false)
 
   const chart = useMemo(() => {
     if (bands.length === 0) return null
     const minAge = bands[0].age
     const maxAge = bands[bands.length - 1].age
-    const peak = Math.max(
+    const p90Peak = Math.max(
+      ...bands.map((point) => point.p90),
+      ...trajectory.map((point) => point.portfolio_value),
+      ...(overlay?.bands.map((point) => point.p90) ?? [0]),
+      1,
+    )
+    const medianPeak = Math.max(
       ...bands.map((point) => point.p75),
       ...trajectory.map((point) => point.portfolio_value),
       ...(overlay?.bands.map((point) => point.p75) ?? [0]),
       1,
     )
-    const maxValue = niceMax(peak * 1.12)
-    return { minAge, maxAge, maxValue }
-  }, [bands, trajectory, overlay])
+    const fullMax = niceMax(p90Peak * 1.08)
+    const focusedMax = niceMax(medianPeak * 1.18)
+    const clipped = p90Peak > focusedMax * 1.02
+    const maxValue = focusMedian ? focusedMax : fullMax
+    return { minAge, maxAge, maxValue, clipped, p90Peak }
+  }, [bands, trajectory, overlay, focusMedian])
 
   if (!chart || bands.length === 0) return null
 
-  const { minAge, maxAge, maxValue } = chart
+  const { minAge, maxAge, maxValue, clipped, p90Peak } = chart
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((fraction) => fraction * maxValue)
   const ageTicks = [minAge, Math.round((minAge + maxAge) / 2), maxAge]
   const hover = hoverAge == null ? null : bands.find((point) => point.age === hoverAge) ?? null
@@ -235,7 +245,20 @@ export function FanChart({
         </div>
       ) : (
         <figcaption className="fan-chart__legend">
-          <span>Scale follows the middle of the range so the median stays readable.</span>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => setFocusMedian((value) => !value)}
+          >
+            {focusMedian ? 'Show the full 90th percentile' : 'Focus the median'}
+          </button>
+          {focusMedian && clipped ? (
+            <span>
+              The 90th percentile reaches {formatMoney(p90Peak)} and runs above this scale.
+            </span>
+          ) : (
+            <span>The scale includes the 90th percentile so the upper band stays on the chart.</span>
+          )}
           <span>
             <i className="swatch swatch--outer" /> 10th–90th
           </span>

@@ -4,7 +4,7 @@ import {
   householdLabel,
   retirementGoal,
 } from '../data/defaults'
-import { COMPARISON_SCENARIO_IDS } from '../data/scenarios'
+import { COMPARISON_SCENARIO_IDS, STRESS_SCENARIO_IDS } from '../data/scenarios'
 import { simulatePlanAsync } from '../engine/simulateClient'
 import { findScenario } from '../engine/scenarios'
 import { supportedSpendingLabel } from '../lib/copy'
@@ -26,11 +26,11 @@ export function ReportPage({ plan, result }: ReportPageProps) {
   useEffect(() => {
     let cancelled = false
     Promise.all(
-      ['scenario-base', ...COMPARISON_SCENARIO_IDS].map(async (id) => {
+      ['scenario-base', ...COMPARISON_SCENARIO_IDS, ...STRESS_SCENARIO_IDS].map(async (id) => {
         const scenario = findScenario(plan, id)
         const summary = await simulatePlanAsync(
           plan,
-          { includeDrivers: false },
+          { includeDrivers: false, includeComparisons: false },
           scenario,
         )
         return { name: scenario.name, result: summary }
@@ -46,8 +46,12 @@ export function ReportPage({ plan, result }: ReportPageProps) {
   if (!result) return <div className="page">Preparing the report…</div>
 
   const retirementYears = result.cash_flow.filter((row) => row.age >= result.retirement_age)
-  const firstRetirement = retirementYears[0]
-  const laterRetirement = retirementYears[Math.min(10, retirementYears.length - 1)]
+  const snapshot = [
+    retirementYears[0],
+    retirementYears[Math.min(8, retirementYears.length - 1)],
+    retirementYears[Math.min(16, retirementYears.length - 1)],
+  ].filter(Boolean)
+  const estateTotal = Math.max(1, result.estate.heirsNet + result.estate.charity + result.estate.totalTax)
 
   return (
     <div className="report">
@@ -56,6 +60,7 @@ export function ReportPage({ plan, result }: ReportPageProps) {
           Print or save PDF
         </button>
       </div>
+
       <article className="report__page">
         <header className="report__header">
           <div>
@@ -63,9 +68,10 @@ export function ReportPage({ plan, result }: ReportPageProps) {
             <h1>{householdLabel(plan)}</h1>
             <p>{formatMeetingDate(plan.household.meeting_date)}</p>
           </div>
-          <p className="report__basis">Today&apos;s dollars · Before tax</p>
+          <p className="report__basis">
+            Today&apos;s dollars · {plan.tax.display_basis === 'before_tax' ? 'Before tax' : 'After tax'}
+          </p>
         </header>
-
         <p className="eyebrow">Goal</p>
         <h2>{goal?.name ?? 'Retirement lifestyle'}</h2>
         <p className="headline">{result.primary_outcome}</p>
@@ -78,74 +84,148 @@ export function ReportPage({ plan, result }: ReportPageProps) {
           )}{' '}
           a year, compared with the {formatMoney(result.goal_annual_spending)} goal.
         </p>
-
         <FanChart
           bands={result.confidence_band}
           trajectory={result.trajectory}
           retirementAge={result.retirement_age}
           compact
         />
-
-        <div className="report__split">
-          <section>
-            <h3>Cash flow snapshot</h3>
-            <table className="data-table data-table--dense">
-              <thead>
-                <tr>
-                  <th>Age</th>
-                  <th>Income</th>
-                  <th>Spending</th>
-                  <th>Withdrawal</th>
-                  <th>Balance</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[firstRetirement, laterRetirement].filter(Boolean).map((row) => (
-                  <tr key={row!.age}>
-                    <td>{row!.age}</td>
-                    <td>{formatMoneyExact(row!.total_income)}</td>
-                    <td>{formatMoneyExact(row!.living_spending + row!.goal_outflows)}</td>
-                    <td>{formatMoneyExact(row!.portfolio_withdrawal)}</td>
-                    <td>{formatMoneyExact(row!.ending_balance)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-          <section>
-            <h3>Assumptions</h3>
-            <ul className="report__assumptions">
-              <li>Real return {formatPercent(plan.assumptions.real_return)}</li>
-              <li>Volatility {formatPercent(plan.assumptions.volatility)}</li>
-              <li>Inflation {formatPercent(plan.assumptions.inflation)}</li>
-              <li>Plan through age {result.planning_horizon_age}</li>
-            </ul>
-          </section>
+        <h3>Balance sheet</h3>
+        <div className="metric-grid">
+          <div>
+            <p className="eyebrow">Net worth</p>
+            <p>{formatMoneyExact(result.net_worth.netWorth)}</p>
+          </div>
+          <div>
+            <p className="eyebrow">Liquid</p>
+            <p>{formatMoneyExact(result.net_worth.liquid)}</p>
+          </div>
+          <div>
+            <p className="eyebrow">Illiquid</p>
+            <p>{formatMoneyExact(result.net_worth.illiquid)}</p>
+          </div>
+          <div>
+            <p className="eyebrow">Inside / outside the estate</p>
+            <p>
+              {formatMoney(result.net_worth.insideEstate)} / {formatMoney(result.net_worth.outsideEstate)}
+            </p>
+          </div>
         </div>
+      </article>
 
-        <section>
-          <h3>Scenarios</h3>
-          <table className="data-table data-table--dense">
-            <thead>
-              <tr>
-                <th>Scenario</th>
-                <th>Funded</th>
-                <th>Supported spending</th>
+      <article className="report__page">
+        <h2>Cash flow, taxes, and strategies</h2>
+        <table className="data-table data-table--dense">
+          <thead>
+            <tr>
+              <th>Age</th>
+              <th>Income</th>
+              <th>Spending</th>
+              <th>Tax</th>
+              <th>Withdrawal</th>
+              <th>Balance</th>
+            </tr>
+          </thead>
+          <tbody>
+            {snapshot.map((row) => (
+              <tr key={row!.age}>
+                <td>{row!.age}</td>
+                <td>{formatMoneyExact(row!.total_income)}</td>
+                <td>{formatMoneyExact(row!.living_spending + row!.goal_outflows)}</td>
+                <td>{formatMoneyExact(row!.total_tax)}</td>
+                <td>{formatMoneyExact(row!.portfolio_withdrawal)}</td>
+                <td>{formatMoneyExact(row!.ending_balance)}</td>
               </tr>
-            </thead>
-                <tbody>
-              {(rows.length > 0 ? rows : [{ name: 'Base plan', result }]).map((row) => (
-                <tr key={row.name}>
-                  <td>{row.name}</td>
-                  <td>{Math.round(row.result.success_rate * 100)}%</td>
-                  <td>{formatMoney(row.result.supported_annual_spending)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
+            ))}
+          </tbody>
+        </table>
+        <h3>Withdrawal and Roth comparison</h3>
+        <table className="data-table data-table--dense">
+          <thead>
+            <tr>
+              <th>Approach</th>
+              <th>Lifetime taxes</th>
+              <th>Funded</th>
+              <th>To heirs</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...result.withdrawal_comparison, ...result.roth_comparison].map((row) => (
+              <tr key={row.id}>
+                <td>{row.name}</td>
+                <td>{formatMoney(row.lifetime_taxes)}</td>
+                <td>{Math.round(row.funded_share * 100)}%</td>
+                <td>{formatMoney(row.after_tax_estate_to_heirs)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <h3>Estate summary</h3>
+        <div className="estate-bars">
+          <div>
+            <span>Heirs</span>
+            <i style={{ width: `${(result.estate.heirsNet / estateTotal) * 100}%` }} />
+            <strong>{formatMoney(result.estate.heirsNet)}</strong>
+          </div>
+          <div>
+            <span>Charity</span>
+            <i
+              className="estate-bars__charity"
+              style={{ width: `${(result.estate.charity / estateTotal) * 100}%` }}
+            />
+            <strong>{formatMoney(result.estate.charity)}</strong>
+          </div>
+          <div>
+            <span>Taxes</span>
+            <i
+              className="estate-bars__tax"
+              style={{ width: `${(result.estate.totalTax / estateTotal) * 100}%` }}
+            />
+            <strong>{formatMoney(result.estate.totalTax)}</strong>
+          </div>
+        </div>
+      </article>
 
-        <p className="disclaimer">{ILLUSTRATIVE_ASSUMPTIONS_NOTE}</p>
+      <article className="report__page">
+        <h2>Scenarios, stress tests, and assumptions</h2>
+        <table className="data-table data-table--dense">
+          <thead>
+            <tr>
+              <th>Scenario</th>
+              <th>Funded</th>
+              <th>Supported spending</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(rows.length > 0 ? rows : [{ name: 'Base plan', result }]).map((row) => (
+              <tr key={row.name}>
+                <td>{row.name}</td>
+                <td>{Math.round(row.result.success_rate * 100)}%</td>
+                <td>{formatMoney(row.result.supported_annual_spending)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <h3>Assumptions</h3>
+        <ul className="report__assumptions">
+          <li>Illustrative real return {formatPercent(plan.assumptions.real_return)}</li>
+          <li>Volatility {formatPercent(plan.assumptions.volatility)}</li>
+          <li>Inflation {formatPercent(plan.assumptions.inflation)}</li>
+          <li>Plan through age {result.planning_horizon_age}</li>
+          <li>Federal tax uses 2026 brackets and the standard deduction</li>
+          <li>
+            State tax:{' '}
+            {plan.tax.state_preset === 'ny_nyc'
+              ? 'New York and New York City preset'
+              : plan.tax.state_preset === 'custom'
+                ? formatPercent(plan.tax.state_ordinary_rate)
+                : 'none'}
+          </li>
+        </ul>
+        <p className="disclaimer">
+          {ILLUSTRATIVE_ASSUMPTIONS_NOTE} This report is illustrative and is not tax or legal
+          advice. Estate figures are a planning sketch, not a substitute for counsel.
+        </p>
       </article>
     </div>
   )

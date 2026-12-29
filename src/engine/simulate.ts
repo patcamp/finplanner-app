@@ -1,34 +1,57 @@
+import { advisoryFeeAmount } from '../data/allocation'
 import {
   TARGET_FUNDED_SHARE,
   householdHorizonAge,
   householdSavingsEndAge,
+  meetingYear,
+  partnerMember,
   primaryMember,
   retirementSpending,
   SUPPORTED_SPENDING_BOUND,
 } from '../data/defaults'
-import type { Assumptions, Plan, Scenario } from '../types/plan'
+import type { Assumptions, Plan, Scenario, WithdrawalStrategy } from '../types/plan'
 import type {
   CashFlowYear,
   ConfidenceBandPoint,
   KeyDriver,
   ResultSummary,
+  StrategyComparisonRow,
   SupportedSpendingResult,
   TrajectoryPoint,
 } from '../types/result'
+import { investableValue, netWorthSummary } from './balanceSheet'
 import {
-  annualCashFlow,
-  cashFlowForYear,
+  extraGoalWithdrawals,
+  incomeBreakdown,
+  livingSpending,
+  survivorFactor,
   type CashFlowContext,
 } from './cashflow'
+import { computeEstateTax, filingForPlan, type EstateBreakdown } from './estate'
+import { migratePlanShape } from './migrate'
 import { percentile, sortedCopy } from './percentiles'
 import { createRng, drawNormal } from './rng'
 import { applyScenario, buildBehavioralDelta, clonePlan } from './scenarios'
-import { sumBuckets, withdrawFromPortfolio } from './withdrawals'
+import {
+  birthYearFromAge,
+  computeTax,
+  qcdAllowed,
+  requiredMinimumDistribution,
+  roomInBracket,
+  stateRates,
+} from './tax'
+import {
+  sleeveTotal,
+  sleevesFromPlan,
+  withdrawFromSleeves,
+  type SleeveBalances,
+} from './withdrawals'
 
 export const DEFAULT_TRIALS = 1000
 export const DEFAULT_SEED = 20261220
-const DRIVER_TRIALS = 240
+const DRIVER_TRIALS = 160
 const SEARCH_TRIALS = 1000
+const COMPARISON_TRIALS = 200
 
 export interface SimulationOptions {
   trials?: number
@@ -36,6 +59,7 @@ export interface SimulationOptions {
   includeDrivers?: boolean
   includeSupportedSpending?: boolean
   includeCashFlow?: boolean
+  includeComparisons?: boolean
 }
 
 interface ResolvedInputs {
@@ -50,34 +74,60 @@ interface ResolvedInputs {
   assumptions: Assumptions
 }
 
+interface YearDetail {
+  withdrawal: number
+  contribution: number
+  tax: number
+  federal: number
+  state: number
+  niit: number
+  irmaa: number
+  rmd: number
+  qcd: number
+  conversion: number
+  gains: number
+  ending: number
+}
+
 interface PathResult {
   values: number[]
   depleted: boolean
   depletionAge: number | null
+  years: YearDetail[]
+  lifetimeTaxes: number
+  irmaaTotal: number
+  endingSleeves: SleeveBalances
 }
 
 const DOWNTURN_RETURNS = [-0.15, -0.08, 0.02]
+const CRASH_2008 = [-0.37, 0.12, 0.08]
+const INFLATION_1970S = [-0.08, -0.04, 0.01, -0.02, 0.03, 0.02, 0.01, 0.04]
 
 function cloneAssumptions(assumptions: Assumptions): Assumptions {
   return { ...assumptions }
 }
 
+function prepared(plan: Plan): Plan {
+  return migratePlanShape(plan)
+}
+
 export function resolveInputs(plan: Plan): ResolvedInputs {
-  const member = primaryMember(plan)
+  const ready = prepared(plan)
+  const member = primaryMember(ready)
   const currentAge = Math.round(member.current_age)
   const retirementAge = Math.round(member.retirement_age ?? 65)
-  const longevityAge = householdHorizonAge(plan)
+  const longevityAge = householdHorizonAge(ready)
 
   return {
-    plan,
+    plan: ready,
     currentAge,
     retirementAge: Math.max(retirementAge, currentAge),
-    savingsUntilAge: Math.max(householdSavingsEndAge(plan), currentAge),
+    savingsUntilAge: Math.max(householdSavingsEndAge(ready), currentAge),
     longevityAge: Math.max(longevityAge, currentAge + 1),
-    startingPortfolio: Math.max(0, sumBuckets(plan.asset_buckets)),
-    annualSavings: Math.max(0, plan.annual_savings),
-    retirementSpending: Math.max(0, retirementSpending(plan)),
-    assumptions: cloneAssumptions(plan.assumptions),
+    startingPortfolio: Math.max(0, investableValue(ready)),
+    annualSavings: Math.max(0, ready.annual_savings),
+    retirementSpending: Math.max(0, retirementSpending(ready)),
+    assumptions: cloneAssumptions(ready.assumptions),
   }
 }
 
@@ -93,19 +143,128 @@ function cashContext(inputs: ResolvedInputs): CashFlowContext {
   }
 }
 
-function realCashFlow(inputs: ResolvedInputs, age: number, yearIndex: number): number {
-  return annualCashFlow(cashContext(inputs), age, yearIndex)
+function growSleeves(sleeves: SleeveBalances, annualReturn: number, fee: number): void {
+  const growth = Math.max(0, 1 + annualReturn)
+  const feeFactor = Math.max(0, 1 - fee)
+  const apply = (value: number, cashLike = false) =>
+    Math.max(0, value * (cashLike ? 1 : growth) * feeFactor)
+
+  sleeves.cash = apply(sleeves.cash, true)
+  const taxableBefore = sleeves.taxable
+  sleeves.taxable = apply(sleeves.taxable)
+  if (taxableBefore > 0) {
+    sleeves.taxableBasis *= sleeves.taxable / taxableBefore
+  }
+  sleeves.traditional = apply(sleeves.traditional)
+  sleeves.roth = apply(sleeves.roth)
+  sleeves.hsa = apply(sleeves.hsa)
+  sleeves.college = apply(sleeves.college)
+  const concentratedBefore = sleeves.concentrated
+  sleeves.concentrated = apply(sleeves.concentrated)
+  if (concentratedBefore > 0) {
+    sleeves.concentratedBasis *= sleeves.concentrated / concentratedBefore
+  }
+  sleeves.alternatives = apply(sleeves.alternatives)
 }
 
-function stepPortfolio(
-  inputs: ResolvedInputs,
-  portfolio: number,
-  annualReturn: number,
-  cashFlow: number,
+function partnerAgeAt(plan: Plan, primaryAge: number): number | undefined {
+  const partner = partnerMember(plan)
+  if (!partner) return undefined
+  return partner.current_age + (primaryAge - primaryMember(plan).current_age)
+}
+
+function diversifyConcentrated(
+  plan: Plan,
+  sleeves: SleeveBalances,
+  age: number,
 ): number {
-  const grown = portfolio * Math.max(0, 1 + annualReturn)
-  if (cashFlow >= 0) return grown + cashFlow
-  return withdrawFromPortfolio(grown, -cashFlow, inputs.plan.asset_buckets)
+  let gains = 0
+  for (const position of plan.concentrated_positions ?? []) {
+    if (position.diversify_years <= 0) continue
+    if (age < position.diversify_start_age) continue
+    if (age >= position.diversify_start_age + position.diversify_years) continue
+    const remainingYears = position.diversify_start_age + position.diversify_years - age
+    const sale = sleeves.concentrated / Math.max(1, remainingYears)
+    if (sale <= 0 || sleeves.concentrated <= 0) continue
+    const basisRatio = Math.min(1, sleeves.concentratedBasis / sleeves.concentrated)
+    const basis = sale * basisRatio
+    gains += Math.max(0, sale - basis)
+    sleeves.concentrated -= sale
+    sleeves.concentratedBasis = Math.max(0, sleeves.concentratedBasis - basis)
+    sleeves.taxable += sale
+    sleeves.taxableBasis += sale
+  }
+  return gains
+}
+
+function applyAlternatives(plan: Plan, sleeves: SleeveBalances, age: number, yearIndex: number): number {
+  let cashNeed = 0
+  for (const fund of plan.alternatives ?? []) {
+    if (yearIndex < fund.call_years_remaining) {
+      const call = Math.min(fund.annual_capital_call, fund.unfunded_commitment)
+      cashNeed += call
+      sleeves.alternatives += call
+    }
+    if (age >= fund.distribution_start_age) {
+      const dist = Math.min(sleeves.alternatives, Math.max(0, fund.annual_distribution))
+      sleeves.alternatives -= dist
+      sleeves.cash += dist
+    }
+  }
+  return cashNeed
+}
+
+function liabilityCost(plan: Plan, age: number): number {
+  let cost = 0
+  for (const liability of plan.liabilities ?? []) {
+    if ((liability.balance ?? 0) <= 0) continue
+    if (liability.payoff_age != null && age > liability.payoff_age) continue
+    if (liability.annual_payment != null) cost += Math.max(0, liability.annual_payment)
+    else cost += Math.max(0, liability.balance) * Math.max(0, liability.rate ?? 0)
+  }
+  return cost
+}
+
+function insurancePremiums(plan: Plan): number {
+  return (plan.insurance ?? []).reduce((sum, policy) => sum + Math.max(0, policy.annual_premium), 0)
+}
+
+function insurancePayout(plan: Plan, age: number): number {
+  const deathAge = (() => {
+    const partner = partnerMember(plan)
+    const primary = primaryMember(plan)
+    if (!partner) return primary.longevity_age ?? plan.assumptions.longevity_default
+    const primaryDeath = primary.longevity_age ?? plan.assumptions.longevity_default
+    const partnerDeath =
+      primary.current_age +
+      ((partner.longevity_age ?? plan.assumptions.longevity_default) - partner.current_age)
+    return Math.min(primaryDeath, partnerDeath)
+  })()
+  if (age !== deathAge + 1 && age !== deathAge) return 0
+  // Pay in the first survivor year.
+  if (age !== deathAge + 1 && survivorFactor(plan, age) === 1) return 0
+  if (survivorFactor(plan, age) === 1 && age !== deathAge) return 0
+  let payout = 0
+  const primary = primaryMember(plan)
+  const partner = partnerMember(plan)
+  const primaryDead = age > (primary.longevity_age ?? plan.assumptions.longevity_default)
+  const partnerDead = partner
+    ? partner.current_age + (age - primary.current_age) >
+      (partner.longevity_age ?? plan.assumptions.longevity_default)
+    : false
+  for (const policy of plan.insurance ?? []) {
+    if (policy.insured === 'primary' && primaryDead) payout += Math.max(0, policy.death_benefit)
+    if (policy.insured === 'spouse' && partnerDead) payout += Math.max(0, policy.death_benefit)
+  }
+  return payout
+}
+
+function ltcCost(plan: Plan, age: number): number {
+  if (plan.assumptions.behavioral_case !== 'long_term_care') return 0
+  const start = plan.stress.ltc_start_age
+  const end = start + plan.stress.ltc_duration_years - 1
+  if (age < start || age > end) return 0
+  return Math.max(0, plan.stress.ltc_annual_cost)
 }
 
 function stressStartYearIndex(inputs: ResolvedInputs): number {
@@ -116,13 +275,27 @@ function stressStartYearIndex(inputs: ResolvedInputs): number {
 
 function applyDrawdownIfNeeded(
   inputs: ResolvedInputs,
-  portfolio: number,
+  sleeves: SleeveBalances,
   yearIndex: number,
-): number {
-  if (inputs.assumptions.behavioral_case !== 'cash_after_drop') return portfolio
-  if (yearIndex !== stressStartYearIndex(inputs)) return portfolio
-  const drawdown = inputs.assumptions.sequence_stress_drawdown ?? 0
-  return Math.max(0, portfolio * (1 - drawdown))
+): void {
+  const start = stressStartYearIndex(inputs)
+  if (yearIndex !== start) return
+  const kind = inputs.assumptions.behavioral_case
+  if (kind === 'cash_after_drop') {
+    const drawdown = inputs.assumptions.sequence_stress_drawdown ?? 0
+    const factor = Math.max(0, 1 - drawdown)
+    sleeves.cash *= factor
+    sleeves.taxable *= factor
+    sleeves.traditional *= factor
+    sleeves.roth *= factor
+    sleeves.hsa *= factor
+    sleeves.college *= factor
+    sleeves.concentrated *= factor
+    sleeves.alternatives *= factor
+  }
+  if (kind === 'concentrated_drawdown') {
+    sleeves.concentrated *= 0.5
+  }
 }
 
 function returnForYear(
@@ -130,17 +303,21 @@ function returnForYear(
   yearIndex: number,
   marketReturn: number,
 ): number {
-  if (!inputs.assumptions.sequence_stress_enabled) return marketReturn
+  const kind = inputs.assumptions.behavioral_case
   const start = stressStartYearIndex(inputs)
-
-  if (inputs.assumptions.behavioral_case === 'retirement_downturn') {
+  if (kind === 'retirement_downturn') {
     const offset = yearIndex - start
-    if (offset >= 0 && offset < DOWNTURN_RETURNS.length) {
-      return DOWNTURN_RETURNS[offset]
-    }
-    return marketReturn
+    if (offset >= 0 && offset < DOWNTURN_RETURNS.length) return DOWNTURN_RETURNS[offset]
   }
-
+  if (kind === 'crash_2008') {
+    const offset = yearIndex - start
+    if (offset >= 0 && offset < CRASH_2008.length) return CRASH_2008[offset]
+  }
+  if (kind === 'inflation_1970s') {
+    const offset = yearIndex - start
+    if (offset >= 0 && offset < INFLATION_1970S.length) return INFLATION_1970S[offset]
+  }
+  if (!inputs.assumptions.sequence_stress_enabled) return marketReturn
   const stressYears = inputs.assumptions.sequence_stress_years ?? 0
   if (yearIndex >= start && yearIndex < start + stressYears) {
     return inputs.assumptions.sequence_stress_return ?? 0
@@ -148,34 +325,354 @@ function returnForYear(
   return marketReturn
 }
 
+function ownerBirthYear(plan: Plan, role: 'primary' | 'partner'): number {
+  const member =
+    role === 'primary' ? primaryMember(plan) : partnerMember(plan) ?? primaryMember(plan)
+  return member.birth_year ?? birthYearFromAge(member.current_age, meetingYear(plan))
+}
+
+function rmdForYear(plan: Plan, sleeves: SleeveBalances, primaryAge: number): number {
+  const primary = primaryMember(plan)
+  const partner = partnerMember(plan)
+  const primaryOwnerAge = primaryAge
+  const partnerOwnerAge = partner
+    ? partner.current_age + (primaryAge - primary.current_age)
+    : 0
+  // Split traditional balance by owner tags when possible; otherwise assign to primary.
+  let primaryShare = 0
+  let spouseShare = 0
+  const accounts = plan.accounts ?? []
+  const traditionalAccounts = accounts.filter((account) => account.type === 'traditional')
+  const tagged = traditionalAccounts.reduce((sum, account) => sum + account.current_value, 0)
+  if (tagged > 0) {
+    for (const account of traditionalAccounts) {
+      if (account.owner === 'spouse') spouseShare += account.current_value
+      else primaryShare += account.current_value
+    }
+    const scale = sleeves.traditional / tagged
+    primaryShare *= scale
+    spouseShare *= scale
+  } else {
+    primaryShare = sleeves.traditional
+  }
+
+  let rmd = 0
+  if (primaryAge <= (primary.longevity_age ?? plan.assumptions.longevity_default)) {
+    rmd += requiredMinimumDistribution(primaryShare, primaryOwnerAge, ownerBirthYear(plan, 'primary'))
+  }
+  if (
+    partner &&
+    partnerOwnerAge <= (partner.longevity_age ?? plan.assumptions.longevity_default)
+  ) {
+    rmd += requiredMinimumDistribution(spouseShare, partnerOwnerAge, ownerBirthYear(plan, 'partner'))
+  }
+  return Math.min(sleeves.traditional, rmd)
+}
+
+interface YearTaxState {
+  wages: number
+  pension: number
+  socialSecurity: number
+  otherOrdinary: number
+  ira: number
+  conversion: number
+  qcd: number
+  gains: number
+}
+
+function taxForYear(
+  plan: Plan,
+  age: number,
+  state: YearTaxState,
+): ReturnType<typeof computeTax> {
+  const survivor = survivorFactor(plan, age) < 1
+  const filing = filingForPlan(plan, survivor)
+  const rates = stateRates(plan.tax)
+  return computeTax({
+    filing,
+    age,
+    partnerAge: partnerAgeAt(plan, age),
+    wages: state.wages,
+    pension: state.pension,
+    socialSecurity: state.socialSecurity,
+    otherOrdinary: state.otherOrdinary,
+    iraDistributions: state.ira,
+    rothConversions: state.conversion,
+    qcd: state.qcd,
+    longTermGains: state.gains,
+    stateOrdinaryRate: rates.ordinary,
+    stateLtcgRate: rates.ltcg,
+    medicarePeople: age >= 65 ? (survivor || !partnerMember(plan) ? 1 : 2) : 0,
+  })
+}
+
+function stepYear(
+  inputs: ResolvedInputs,
+  sleeves: SleeveBalances,
+  age: number,
+  yearIndex: number,
+  annualReturn: number,
+): YearDetail {
+  const plan = inputs.plan
+  applyDrawdownIfNeeded(inputs, sleeves, yearIndex)
+  const feeRate =
+    sleeveTotal(sleeves) > 0
+      ? advisoryFeeAmount(sleeveTotal(sleeves), plan.allocation.advisory_fee_tiers) /
+        sleeveTotal(sleeves)
+      : 0
+  growSleeves(sleeves, annualReturn, feeRate)
+
+  const payout = insurancePayout(plan, age)
+  if (payout > 0) sleeves.cash += payout
+
+  const callNeed = applyAlternatives(plan, sleeves, age, yearIndex)
+  const gainsFromSale = diversifyConcentrated(plan, sleeves, age)
+
+  const income = incomeBreakdown(plan, age, yearIndex, inputs.assumptions.inflation)
+  const spendingNeed =
+    (age >= inputs.retirementAge ? livingSpending(plan, age, inputs.retirementAge) : 0) +
+    extraGoalWithdrawals(plan, age, inputs.longevityAge) +
+    ltcCost(plan, age) +
+    liabilityCost(plan, age) +
+    insurancePremiums(plan) +
+    Math.max(0, plan.charitable.daf_annual) +
+    (plan.charitable.crt_enabled && yearIndex === 0 ? Math.max(0, plan.charitable.crt_funding) : 0) +
+    callNeed
+
+  const savings =
+    age < inputs.savingsUntilAge
+      ? inputs.annualSavings / (1 + inputs.assumptions.inflation) ** yearIndex
+      : 0
+  if (savings > 0) {
+    sleeves.taxable += savings
+    sleeves.taxableBasis += savings
+  }
+
+  const rmd = rmdForYear(plan, sleeves, age)
+  const qcdRequest = plan.charitable.qcd_annual
+  const ownerAge = age
+  const qcd = qcdAllowed(ownerAge, qcdRequest, sleeves.traditional)
+  const rmdTaxable = Math.max(0, rmd - qcd)
+  if (qcd > 0) sleeves.traditional = Math.max(0, sleeves.traditional - qcd)
+  if (rmdTaxable > 0) {
+    sleeves.traditional = Math.max(0, sleeves.traditional - rmdTaxable)
+    sleeves.cash += rmdTaxable
+  }
+
+  let conversion = 0
+  if (
+    plan.roth_conversion.enabled &&
+    age >= plan.roth_conversion.start_age &&
+    age <= plan.roth_conversion.end_age &&
+    sleeves.traditional > 0
+  ) {
+    const preview = taxForYear(plan, age, {
+      wages: income.salary,
+      pension: income.pension,
+      socialSecurity: income.social_security,
+      otherOrdinary: income.other_income,
+      ira: rmdTaxable,
+      conversion: 0,
+      qcd,
+      gains: gainsFromSale,
+    })
+    const room = roomInBracket(
+      preview.ordinaryTaxable,
+      filingForPlan(plan, survivorFactor(plan, age) < 1),
+      plan.roth_conversion.target_bracket,
+    )
+    conversion = Math.min(sleeves.traditional, Number.isFinite(room) ? room : 0)
+    if (conversion > 0) {
+      sleeves.traditional -= conversion
+      sleeves.roth += conversion
+    }
+  }
+
+  const portfolioIncome =
+    income.social_security +
+    income.pension +
+    income.other_income +
+    (age >= inputs.retirementAge ? income.salary : 0)
+  const wagesForTax = income.salary
+
+  const crtIncome =
+    plan.charitable.crt_enabled && yearIndex < plan.charitable.crt_term_years
+      ? plan.charitable.crt_funding * plan.charitable.crt_payout_rate
+      : 0
+
+  let gains = gainsFromSale
+  if (plan.charitable.daf_appreciated_stock && plan.charitable.daf_annual > 0 && sleeves.taxable > 0) {
+    const gift = Math.min(plan.charitable.daf_annual, sleeves.taxable)
+    const basisRatio = Math.min(1, sleeves.taxableBasis / Math.max(1, sleeves.taxable))
+    sleeves.taxable -= gift
+    sleeves.taxableBasis = Math.max(0, sleeves.taxableBasis - gift * basisRatio)
+  }
+
+  const afterTax = plan.tax.display_basis !== 'before_tax'
+  let withdrawal = 0
+  let contribution = 0
+  let taxTotal = 0
+  let lastTax = taxForYear(plan, age, {
+    wages: wagesForTax,
+    pension: income.pension,
+    socialSecurity: income.social_security,
+    otherOrdinary: income.other_income + crtIncome,
+    ira: rmdTaxable,
+    conversion,
+    qcd,
+    gains,
+  })
+
+  const spendingForPortfolio =
+    age >= inputs.retirementAge
+      ? spendingNeed
+      : extraGoalWithdrawals(plan, age, inputs.longevityAge) +
+        liabilityCost(plan, age) +
+        insurancePremiums(plan) +
+        Math.max(0, plan.charitable.daf_annual) +
+        callNeed
+
+  let need = Math.max(0, spendingForPortfolio - portfolioIncome - rmdTaxable - crtIncome)
+  if (!afterTax) {
+    const drawn = withdrawFromSleeves(sleeves, need, plan.withdrawals.strategy)
+    Object.assign(sleeves, drawn.sleeves)
+    gains += drawn.realizedGains
+    withdrawal = need - drawn.unmet
+    lastTax = taxForYear(plan, age, {
+      wages: wagesForTax,
+      pension: income.pension,
+      socialSecurity: income.social_security,
+      otherOrdinary: income.other_income + crtIncome,
+      ira: rmdTaxable + drawn.traditionalTaken,
+      conversion,
+      qcd,
+      gains,
+    })
+    taxTotal = lastTax.totalTax
+  } else {
+    for (let i = 0; i < 5; i += 1) {
+      const snapshot = { ...sleeves }
+      const drawn = withdrawFromSleeves(snapshot, need, plan.withdrawals.strategy)
+      const trialGains = gains + drawn.realizedGains
+      lastTax = taxForYear(plan, age, {
+        wages: wagesForTax,
+        pension: income.pension,
+        socialSecurity: income.social_security,
+        otherOrdinary: income.other_income + crtIncome,
+        ira: rmdTaxable + drawn.traditionalTaken,
+        conversion,
+        qcd,
+        gains: trialGains,
+      })
+      const nextNeed = Math.max(
+        0,
+        spendingForPortfolio + lastTax.totalTax - portfolioIncome - rmdTaxable - crtIncome,
+      )
+      if (Math.abs(nextNeed - need) < 25) {
+        need = nextNeed
+        break
+      }
+      need = nextNeed
+    }
+    const drawn = withdrawFromSleeves(sleeves, need, plan.withdrawals.strategy)
+    Object.assign(sleeves, drawn.sleeves)
+    gains += drawn.realizedGains
+    withdrawal = need - drawn.unmet
+    lastTax = taxForYear(plan, age, {
+      wages: wagesForTax,
+      pension: income.pension,
+      socialSecurity: income.social_security,
+      otherOrdinary: income.other_income + crtIncome,
+      ira: rmdTaxable + drawn.traditionalTaken,
+      conversion,
+      qcd,
+      gains,
+    })
+    taxTotal = lastTax.totalTax
+    const leftover =
+      portfolioIncome + rmdTaxable + crtIncome + withdrawal - spendingForPortfolio - taxTotal
+    if (leftover > 0) {
+      sleeves.cash += leftover
+      contribution = leftover
+    }
+  }
+
+  if (!afterTax) {
+    const leftover = portfolioIncome + rmdTaxable + crtIncome - spendingForPortfolio
+    if (leftover > 0) {
+      sleeves.cash += leftover
+      contribution = leftover
+    }
+  }
+
+  const ending = sleeveTotal(sleeves)
+  return {
+    withdrawal,
+    contribution,
+    tax: taxTotal,
+    federal: lastTax.federalOrdinary + lastTax.federalLtcg,
+    state: lastTax.stateTax,
+    niit: lastTax.niit,
+    irmaa: lastTax.irmaa,
+    rmd,
+    qcd,
+    conversion,
+    gains,
+    ending,
+  }
+}
+
 function projectPath(
   inputs: ResolvedInputs,
   nextReturn: (yearIndex: number) => number,
 ): PathResult {
   const years = inputs.longevityAge - inputs.currentAge
-  const values = [inputs.startingPortfolio]
-  let portfolio = inputs.startingPortfolio
-  let depleted = portfolio <= 0
+  const sleeves = sleevesFromPlan(inputs.plan)
+  const values = [sleeveTotal(sleeves)]
+  const details: YearDetail[] = []
+  let depleted = values[0] <= 0
   let depletionAge: number | null = depleted ? inputs.currentAge : null
+  let lifetimeTaxes = 0
+  let irmaaTotal = 0
 
   for (let yearIndex = 0; yearIndex < years; yearIndex += 1) {
     const age = inputs.currentAge + yearIndex
-    portfolio = depleted ? 0 : applyDrawdownIfNeeded(inputs, portfolio, yearIndex)
-    if (!depleted && portfolio <= 0) {
-      depleted = true
-      depletionAge = age
-    }
-    const cashFlow = depleted ? 0 : realCashFlow(inputs, age, yearIndex)
     const annualReturn = returnForYear(inputs, yearIndex, nextReturn(yearIndex))
-    portfolio = depleted ? 0 : stepPortfolio(inputs, portfolio, annualReturn, cashFlow)
-    values.push(portfolio)
-    if (!depleted && portfolio <= 0) {
+    const detail = depleted
+      ? {
+          withdrawal: 0,
+          contribution: 0,
+          tax: 0,
+          federal: 0,
+          state: 0,
+          niit: 0,
+          irmaa: 0,
+          rmd: 0,
+          qcd: 0,
+          conversion: 0,
+          gains: 0,
+          ending: 0,
+        }
+      : stepYear(inputs, sleeves, age, yearIndex, annualReturn)
+    details.push(detail)
+    lifetimeTaxes += detail.tax
+    irmaaTotal += detail.irmaa
+    values.push(detail.ending)
+    if (!depleted && detail.ending <= 0) {
       depleted = true
       depletionAge = age + 1
     }
   }
 
-  return { values, depleted, depletionAge }
+  return {
+    values,
+    depleted,
+    depletionAge,
+    years: details,
+    lifetimeTaxes,
+    irmaaTotal,
+    endingSleeves: { ...sleeves },
+  }
 }
 
 function buildReturnMatrix(
@@ -197,18 +694,11 @@ function buildReturnMatrix(
   return matrix
 }
 
-function runTrialsFromMatrix(
-  inputs: ResolvedInputs,
-  matrix: number[][],
-): PathResult[] {
+function runTrialsFromMatrix(inputs: ResolvedInputs, matrix: number[][]): PathResult[] {
   return matrix.map((path) => projectPath(inputs, (yearIndex) => path[yearIndex] ?? 0))
 }
 
-function runTrials(
-  inputs: ResolvedInputs,
-  trials: number,
-  seed: number,
-): PathResult[] {
+function runTrials(inputs: ResolvedInputs, trials: number, seed: number): PathResult[] {
   const years = inputs.longevityAge - inputs.currentAge
   const matrix = buildReturnMatrix(
     years,
@@ -228,13 +718,9 @@ function successRateOf(trials: PathResult[]): number {
   )
 }
 
-function summarizeBands(
-  inputs: ResolvedInputs,
-  trials: PathResult[],
-): ConfidenceBandPoint[] {
+function summarizeBands(inputs: ResolvedInputs, trials: PathResult[]): ConfidenceBandPoint[] {
   const years = inputs.longevityAge - inputs.currentAge
   const bands: ConfidenceBandPoint[] = []
-
   for (let yearIndex = 0; yearIndex <= years; yearIndex += 1) {
     const column = sortedCopy(trials.map((trial) => trial.values[yearIndex] ?? 0))
     bands.push({
@@ -247,14 +733,10 @@ function summarizeBands(
       p90: percentile(column, 0.9),
     })
   }
-
   return bands
 }
 
-function trajectoryFromPath(
-  inputs: ResolvedInputs,
-  path: PathResult,
-): TrajectoryPoint[] {
+function trajectoryFromPath(inputs: ResolvedInputs, path: PathResult): TrajectoryPoint[] {
   return path.values.map((portfolio_value, year) => ({
     year,
     age: inputs.currentAge + year,
@@ -294,10 +776,7 @@ function setRetirementSpending(plan: Plan, amount: number): void {
   plan.spending.retirement_baseline = amount
 }
 
-function fundedShareForPlan(
-  plan: Plan,
-  matrix: number[][],
-): number {
+function fundedShareForPlan(plan: Plan, matrix: number[][]): number {
   return successRateOf(runTrialsFromMatrix(resolveInputs(plan), matrix))
 }
 
@@ -317,7 +796,7 @@ export function monteCarloSupportedSpending(
     inputs.assumptions.volatility,
   )
 
-  const spendingPlan = clonePlan(plan)
+  const spendingPlan = clonePlan(inputs.plan)
   const shareAt = (amount: number) => {
     setRetirementSpending(spendingPlan, amount)
     return successRateOf(runTrialsFromMatrix(resolveInputs(spendingPlan), matrix))
@@ -349,7 +828,7 @@ export function monteCarloSupportedSpending(
     }
   }
 
-  for (let i = 0; i < 18; i += 1) {
+  for (let i = 0; i < 14; i += 1) {
     const mid = (low + high) / 2
     if (shareAt(mid) >= TARGET_FUNDED_SHARE) low = mid
     else high = mid
@@ -365,11 +844,7 @@ export function monteCarloSupportedSpending(
   }
 }
 
-function extractKeyDrivers(
-  plan: Plan,
-  inputs: ResolvedInputs,
-  seed: number,
-): KeyDriver[] {
+function extractKeyDrivers(plan: Plan, inputs: ResolvedInputs, seed: number): KeyDriver[] {
   const years = inputs.longevityAge - inputs.currentAge
   const probes: Array<{
     id: string
@@ -387,7 +862,6 @@ function extractKeyDrivers(
       up.assumptions.real_return,
       up.assumptions.volatility,
     )
-    // Use a shared seed; return and volatility probes change the matrix, others reuse base draws.
     const upShare = fundedShareForPlan(up, matrixUp)
     const matrixDown = buildReturnMatrix(
       years,
@@ -509,15 +983,45 @@ function buildCashFlow(inputs: ResolvedInputs, path: PathResult): CashFlowYear[]
   const years = inputs.longevityAge - inputs.currentAge
   for (let yearIndex = 0; yearIndex < years; yearIndex += 1) {
     const age = inputs.currentAge + yearIndex
-    rows.push(
-      cashFlowForYear(
-        inputs.plan,
-        age,
-        yearIndex,
-        path.values[yearIndex + 1] ?? 0,
-        context,
-      ),
+    const income = incomeBreakdown(
+      inputs.plan,
+      age,
+      yearIndex,
+      context.inflation,
     )
+    const detail = path.years[yearIndex]
+    const partner = partnerMember(inputs.plan)
+    rows.push({
+      year: yearIndex,
+      age,
+      partner_age: partner
+        ? partner.current_age + (age - inputs.currentAge)
+        : undefined,
+      salary: income.salary,
+      social_security: income.social_security,
+      pension: income.pension,
+      other_income: income.other_income,
+      total_income: income.total,
+      living_spending: livingSpending(inputs.plan, age, inputs.retirementAge),
+      goal_outflows: extraGoalWithdrawals(inputs.plan, age, inputs.longevityAge),
+      savings:
+        age < inputs.savingsUntilAge
+          ? inputs.annualSavings / (1 + inputs.assumptions.inflation) ** yearIndex
+          : 0,
+      portfolio_withdrawal: detail?.withdrawal ?? 0,
+      portfolio_contribution: detail?.contribution ?? 0,
+      ending_balance: path.values[yearIndex + 1] ?? 0,
+      survivor: survivorFactor(inputs.plan, age) < 1,
+      federal_tax: detail?.federal ?? 0,
+      state_tax: detail?.state ?? 0,
+      niit: detail?.niit ?? 0,
+      irmaa: detail?.irmaa ?? 0,
+      total_tax: detail?.tax ?? 0,
+      rmd: detail?.rmd ?? 0,
+      qcd: detail?.qcd ?? 0,
+      roth_conversion: detail?.conversion ?? 0,
+      realized_gains: detail?.gains ?? 0,
+    })
   }
   const last = rows.at(-1)
   if (last) {
@@ -536,9 +1040,182 @@ function buildCashFlow(inputs: ResolvedInputs, path: PathResult): CashFlowYear[]
       portfolio_withdrawal: 0,
       portfolio_contribution: 0,
       ending_balance: path.values.at(-1) ?? last.ending_balance,
+      federal_tax: 0,
+      state_tax: 0,
+      niit: 0,
+      irmaa: 0,
+      total_tax: 0,
+      rmd: 0,
+      qcd: 0,
+      roth_conversion: 0,
+      realized_gains: 0,
     })
   }
   return rows
+}
+
+function afterTaxEstateValue(plan: Plan, sleeves: SleeveBalances, netWorthNow: number): EstateBreakdown {
+  const years = Math.max(0, householdHorizonAge(plan) - primaryMember(plan).current_age)
+  const sheet = netWorthSummary(plan)
+  const growth = (1 + plan.assumptions.real_return) ** Math.min(years, 20)
+  const realEstate = (plan.real_estate ?? []).reduce((sum, item) => {
+    if (!item.in_estate) return sum
+    return sum + item.market_value * (1 + item.appreciation_rate) ** years
+  }, 0)
+  const business = (plan.businesses ?? []).reduce(
+    (sum, item) => sum + (item.in_estate ? item.market_value : 0),
+    0,
+  )
+  const insuranceInside = (plan.insurance ?? []).reduce((sum, policy) => {
+    if (policy.owner === 'ilit') return sum
+    return sum + policy.death_benefit
+  }, 0)
+  const outside = (plan.insurance ?? []).reduce((sum, policy) => {
+    if (policy.owner === 'ilit') return sum + policy.death_benefit
+    return sum
+  }, 0)
+  const debts = (plan.liabilities ?? []).reduce((sum, item) => sum + Math.max(0, item.balance), 0)
+  const investable = sleeveTotal(sleeves)
+  const grossEstate = investable + realEstate + business + insuranceInside
+  const annualGifts =
+    Math.max(0, plan.estate.annual_exclusion_gifts) * Math.max(0, years)
+  const charity =
+    Math.max(0, grossEstate - debts) * Math.max(0, plan.estate.charity_percent)
+  const taxableEstate = Math.max(0, grossEstate - debts - charity - annualGifts)
+  const married = Boolean(partnerMember(plan))
+  const tax = computeEstateTax({
+    taxableEstate,
+    settings: plan.estate,
+    married,
+    yearsFromNow: years,
+    inflation: plan.assumptions.inflation,
+  })
+  const ira = sleeves.traditional
+  const inheritedIraTax = ira * Math.max(0, plan.estate.heir_ordinary_rate)
+  const heirsPretax = Math.max(0, taxableEstate - tax.federalTax - tax.stateTax)
+  const heirsNet = Math.max(0, heirsPretax - inheritedIraTax)
+  void netWorthNow
+  void growth
+  void sheet
+  return {
+    grossEstate,
+    outsideEstate: outside,
+    debts,
+    charity,
+    taxableEstate,
+    federalExemption: tax.federalExemption,
+    federalTax: tax.federalTax,
+    stateExemptionUsed: tax.stateExemptionUsed,
+    stateTax: tax.stateTax,
+    nyCliffApplied: tax.nyCliffApplied,
+    heirsPretax,
+    inheritedIraTax,
+    heirsNet,
+    totalTax: tax.federalTax + tax.stateTax + inheritedIraTax,
+  }
+}
+
+function compareStrategies(plan: Plan, seed: number): {
+  withdrawal: StrategyComparisonRow[]
+  roth: StrategyComparisonRow[]
+} {
+  const strategies: Array<{ id: WithdrawalStrategy; name: string }> = [
+    { id: 'conventional', name: 'Taxable, then deferred, then Roth' },
+    { id: 'proportional', name: 'Proportional across accounts' },
+    { id: 'bracket_fill', name: 'Fill the chosen tax bracket' },
+  ]
+  const withdrawal = strategies.map((item) => {
+    const draft = clonePlan(plan)
+    draft.withdrawals.strategy = item.id === 'bracket_fill' ? 'conventional' : item.id
+    if (item.id === 'bracket_fill') {
+      draft.withdrawals.strategy = 'conventional'
+      draft.roth_conversion = {
+        ...draft.roth_conversion,
+        enabled: true,
+        target_bracket: draft.withdrawals.bracket_fill_rate,
+      }
+    }
+    const result = simulatePlan(draft, {
+      trials: COMPARISON_TRIALS,
+      seed,
+      includeDrivers: false,
+      includeSupportedSpending: false,
+      includeCashFlow: false,
+      includeComparisons: false,
+    })
+    return {
+      id: item.id,
+      name: item.name,
+      lifetime_taxes: result.lifetime_taxes,
+      ending_after_tax_wealth: result.deterministic_ending_value,
+      funded_share: result.success_rate,
+      irmaa_total: result.cash_flow.reduce((sum, row) => sum + row.irmaa, 0),
+      after_tax_estate_to_heirs: result.estate.heirsNet,
+    }
+  })
+
+  const without = clonePlan(plan)
+  without.roth_conversion.enabled = false
+  const withRoth = clonePlan(plan)
+  withRoth.roth_conversion.enabled = true
+  const base = simulatePlan(without, {
+    trials: COMPARISON_TRIALS,
+    seed,
+    includeDrivers: false,
+    includeSupportedSpending: false,
+    includeCashFlow: true,
+    includeComparisons: false,
+  })
+  const converted = simulatePlan(withRoth, {
+    trials: COMPARISON_TRIALS,
+    seed,
+    includeDrivers: false,
+    includeSupportedSpending: false,
+    includeCashFlow: true,
+    includeComparisons: false,
+  })
+  const roth: StrategyComparisonRow[] = [
+    {
+      id: 'no-roth',
+      name: 'No Roth conversions',
+      lifetime_taxes: base.lifetime_taxes,
+      ending_after_tax_wealth: base.deterministic_ending_value,
+      funded_share: base.success_rate,
+      irmaa_total: base.cash_flow.reduce((sum, row) => sum + row.irmaa, 0),
+      after_tax_estate_to_heirs: base.estate.heirsNet,
+    },
+    {
+      id: 'roth',
+      name: 'Convert up to the chosen bracket',
+      lifetime_taxes: converted.lifetime_taxes,
+      ending_after_tax_wealth: converted.deterministic_ending_value,
+      funded_share: converted.success_rate,
+      irmaa_total: converted.cash_flow.reduce((sum, row) => sum + row.irmaa, 0),
+      after_tax_estate_to_heirs: converted.estate.heirsNet,
+    },
+  ]
+  return { withdrawal, roth }
+}
+
+function concentratedComparison(plan: Plan): { hold: number; diversify: number } {
+  if ((plan.concentrated_positions ?? []).length === 0) {
+    return { hold: 0, diversify: 0 }
+  }
+  const holdPlan = clonePlan(plan)
+  holdPlan.concentrated_positions = holdPlan.concentrated_positions.map((item) => ({
+    ...item,
+    diversify_years: 0,
+  }))
+  const diversifyPlan = clonePlan(plan)
+  const hold = projectPath(resolveInputs(holdPlan), () => holdPlan.assumptions.real_return)
+  const diversify = projectPath(
+    resolveInputs(diversifyPlan),
+    () => diversifyPlan.assumptions.real_return,
+  )
+  return {
+    hold: hold.values.at(-1) ?? 0,
+    diversify: diversify.values.at(-1) ?? 0,
+  }
 }
 
 function buildOutcomeCopy(
@@ -549,21 +1226,21 @@ function buildOutcomeCopy(
   const spendingLabel = supported.above_bound
     ? `above ${formatMoney(supported.bound)}`
     : formatMoney(supported.amount)
+  const basis =
+    inputs.plan.tax.display_basis === 'before_tax' ? 'before tax' : 'after tax'
   return {
     primary_outcome: `Funded through age ${inputs.longevityAge} in ${fundedPhrase(successRate)}.`,
-    success_range: `Monte Carlo supported spending is about ${spendingLabel} a year, compared with the ${formatMoney(inputs.retirementSpending)} goal. Figures are before tax and in today's dollars.`,
+    success_range: `Monte Carlo supported spending is about ${spendingLabel} a year, compared with the ${formatMoney(inputs.retirementSpending)} goal. Figures are ${basis} and in today's dollars.`,
   }
 }
 
-export function simulatePlan(
-  plan: Plan,
-  options: SimulationOptions = {},
-): ResultSummary {
+export function simulatePlan(plan: Plan, options: SimulationOptions = {}): ResultSummary {
   const trials = options.trials ?? DEFAULT_TRIALS
   const seed = options.seed ?? DEFAULT_SEED
   const includeDrivers = options.includeDrivers ?? true
   const includeSupportedSpending = options.includeSupportedSpending ?? true
   const includeCashFlow = options.includeCashFlow ?? true
+  const includeComparisons = options.includeComparisons ?? includeCashFlow
   const inputs = resolveInputs(plan)
   const deterministic = projectPath(inputs, () => inputs.assumptions.real_return)
   const trialResults = runTrials(inputs, trials, seed)
@@ -574,7 +1251,7 @@ export function simulatePlan(
   const meanEnding =
     endings.reduce((sum, value) => sum + value, 0) / Math.max(1, endings.length)
   const supported = includeSupportedSpending
-    ? monteCarloSupportedSpending(plan, { trials, seed })
+    ? monteCarloSupportedSpending(inputs.plan, { trials: Math.min(trials, SEARCH_TRIALS), seed })
     : {
         amount: 0,
         above_bound: false,
@@ -584,16 +1261,26 @@ export function simulatePlan(
       }
   const copy = buildOutcomeCopy(inputs, successRate, supported)
   const lastBand = bands[bands.length - 1]
+  const cashFlow = includeCashFlow || includeComparisons ? buildCashFlow(inputs, deterministic) : []
+  const estate = afterTaxEstateValue(
+    inputs.plan,
+    deterministic.endingSleeves,
+    deterministic.values.at(-1) ?? 0,
+  )
+  const comparisons = includeComparisons
+    ? compareStrategies(inputs.plan, seed)
+    : { withdrawal: [], roth: [] }
+  const concentrated = concentratedComparison(inputs.plan)
 
   return {
     primary_outcome: copy.primary_outcome,
     success_range: copy.success_range,
     trajectory: trajectoryFromPath(inputs, deterministic),
     confidence_band: bands,
-    key_drivers: includeDrivers ? extractKeyDrivers(plan, inputs, seed) : [],
+    key_drivers: includeDrivers ? extractKeyDrivers(inputs.plan, inputs, seed) : [],
     behavioral_delta: null,
-    assumption_snapshot: cloneAssumptions(plan.assumptions),
-    cash_flow: includeCashFlow ? buildCashFlow(inputs, deterministic) : [],
+    assumption_snapshot: cloneAssumptions(inputs.plan.assumptions),
+    cash_flow: includeCashFlow ? cashFlow : [],
     median_ending_value: percentile(sortedEndings, 0.5),
     mean_ending_value: meanEnding,
     deterministic_ending_value: deterministic.values.at(-1) ?? 0,
@@ -609,7 +1296,15 @@ export function simulatePlan(
     supported_annual_spending: supported.amount,
     supported_spending_above_bound: supported.above_bound,
     supported_spending_bound: supported.bound,
-    tax_basis: 'before_tax',
+    tax_basis: inputs.plan.tax.display_basis,
+    net_worth: netWorthSummary(inputs.plan),
+    estate,
+    lifetime_taxes: deterministic.lifetimeTaxes,
+    withdrawal_strategy: inputs.plan.withdrawals.strategy,
+    withdrawal_comparison: comparisons.withdrawal,
+    roth_comparison: comparisons.roth,
+    concentrated_hold_ending: concentrated.hold,
+    concentrated_diversify_ending: concentrated.diversify,
   }
 }
 
@@ -624,10 +1319,10 @@ export function simulateScenario(
   options: SimulationOptions = {},
 ): ResultSummary {
   const applied = applyScenario(plan, scenario)
-  const result = simulatePlan(applied, options)
+  const result = simulatePlan(applied, { ...options, includeComparisons: false })
   if (scenario.type !== 'behavioral') return result
 
-  const base = simulatePlan(plan, options)
+  const base = simulatePlan(plan, { ...options, includeComparisons: false })
   return {
     ...result,
     behavioral_delta: buildBehavioralDelta(scenario, base, result),

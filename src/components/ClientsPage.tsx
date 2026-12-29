@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { householdLabel, portfolioValue, retirementSpending } from '../data/defaults'
+import { netWorthSummary } from '../engine/balanceSheet'
 import { formatMoneyExact } from '../lib/format'
 import type { ClientRecord } from '../types/plan'
 
@@ -12,6 +13,7 @@ interface ClientsPageProps {
   onExport: () => void
   onImport: (raw: string) => void
   onRestoreSample: () => void
+  onRestoreHnwSample: () => void
 }
 
 export function ClientsPage({
@@ -23,6 +25,7 @@ export function ClientsPage({
   onExport,
   onImport,
   onRestoreSample,
+  onRestoreHnwSample,
 }: ClientsPageProps) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [pendingDelete, setPendingDelete] = useState<ClientRecord | null>(null)
@@ -42,6 +45,9 @@ export function ClientsPage({
         <div className="page__actions">
           <button type="button" className="ghost-button" onClick={onRestoreSample}>
             Restore sample couple
+          </button>
+          <button type="button" className="ghost-button" onClick={onRestoreHnwSample}>
+            Restore high-net-worth sample
           </button>
           <button type="button" className="ghost-button" onClick={onExport}>
             Export JSON
@@ -85,7 +91,8 @@ export function ClientsPage({
               <th>Household</th>
               <th>Meeting</th>
               <th>Ages</th>
-              <th>Portfolio</th>
+              <th>Investable assets</th>
+              <th>Net worth</th>
               <th>Spending goal</th>
               <th></th>
             </tr>
@@ -111,6 +118,7 @@ export function ClientsPage({
                     {partner ? ` / ${partner.current_age}` : ''}
                   </td>
                   <td>{formatMoneyExact(portfolioValue(client.plan))}</td>
+                  <td>{formatMoneyExact(netWorthSummary(client.plan).netWorth)}</td>
                   <td>{formatMoneyExact(retirementSpending(client.plan))}</td>
                   <td className="row-actions">
                     <button type="button" className="ghost-button" onClick={() => onOpen(client.id)}>

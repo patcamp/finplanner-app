@@ -1,3 +1,4 @@
+import { RISK_MODELS } from '../data/allocation'
 import {
   assumptionsMatchFirmDefaults,
   createCollegeGoal,
@@ -7,17 +8,28 @@ import {
   portfolioValue,
   primaryMember,
 } from '../data/defaults'
+import { bucketsFromAccounts } from '../engine/balanceSheet'
+import { nyTaxPreset } from '../engine/migrate'
 import { createId } from '../lib/ids'
 import { rescaleSocialSecurityBenefit } from '../lib/socialSecurity'
 import type {
+  Account,
+  AccountOwner,
+  AccountType,
   AssetBucketType,
+  CharitablePlan,
+  EstateSettings,
   Goal,
   GoalPriority,
   IncomeStream,
   IncomeType,
   Member,
   Plan,
+  RiskModel,
+  RothConversionPlan,
   Scenario,
+  TaxSettings,
+  WithdrawalSettings,
 } from '../types/plan'
 
 function touch(plan: Plan): Plan {
@@ -88,28 +100,55 @@ export function setPrimaryLongevity(plan: Plan, age: number): Plan {
 export function setPortfolio(plan: Plan, value: number): Plan {
   const nextValue = Math.max(0, value)
   const current = portfolioValue(plan)
-  if (plan.asset_buckets.length === 0) {
+  const accounts = plan.accounts ?? []
+  if (accounts.length === 0) {
+    const created: Account[] = [
+      {
+        id: 'acct-taxable',
+        name: 'Taxable brokerage',
+        type: 'taxable',
+        owner: 'joint',
+        current_value: nextValue,
+        cost_basis: nextValue * 0.7,
+      },
+    ]
     return touch({
       ...plan,
-      asset_buckets: [{ type: 'taxable', current_value: nextValue }],
+      accounts: created,
+      asset_buckets: bucketsFromAccounts(created),
     })
   }
 
   if (current <= 0) {
-    const [first, ...rest] = plan.asset_buckets
+    const [first, ...rest] = accounts
+    const nextAccounts = [{ ...first, current_value: nextValue }, ...rest]
     return touch({
       ...plan,
-      asset_buckets: [{ ...first, current_value: nextValue }, ...rest],
+      accounts: nextAccounts,
+      asset_buckets: bucketsFromAccounts(nextAccounts),
     })
   }
 
   const scale = nextValue / current
+  const nextAccounts = accounts.map((account) => ({
+    ...account,
+    current_value: account.current_value * scale,
+    cost_basis:
+      account.cost_basis != null ? account.cost_basis * scale : account.cost_basis,
+  }))
   return touch({
     ...plan,
-    asset_buckets: plan.asset_buckets.map((bucket) => ({
-      ...bucket,
-      current_value: bucket.current_value * scale,
+    accounts: nextAccounts,
+    concentrated_positions: (plan.concentrated_positions ?? []).map((item) => ({
+      ...item,
+      market_value: item.market_value * scale,
+      cost_basis: item.cost_basis * scale,
     })),
+    alternatives: (plan.alternatives ?? []).map((item) => ({
+      ...item,
+      nav: item.nav * scale,
+    })),
+    asset_buckets: bucketsFromAccounts(nextAccounts),
   })
 }
 
@@ -168,6 +207,84 @@ export function setBucketValue(
       )
     : [...plan.asset_buckets, { type, current_value: nextValue }]
   return touch({ ...plan, asset_buckets })
+}
+
+export function updateAccount(plan: Plan, accountId: string, patch: Partial<Account>): Plan {
+  const accounts = plan.accounts.map((account) =>
+    account.id === accountId
+      ? {
+          ...account,
+          ...patch,
+          current_value:
+            patch.current_value != null
+              ? Math.max(0, patch.current_value)
+              : account.current_value,
+        }
+      : account,
+  )
+  return touch({ ...plan, accounts, asset_buckets: bucketsFromAccounts(accounts) })
+}
+
+export function addAccount(plan: Plan, type: AccountType = 'taxable'): Plan {
+  const account: Account = {
+    id: createId('acct'),
+    name: type === 'traditional' ? 'Traditional IRA or 401(k)' : type === 'roth' ? 'Roth' : 'Account',
+    type,
+    owner: 'joint',
+    current_value: 0,
+    cost_basis: type === 'taxable' ? 0 : undefined,
+  }
+  const accounts = [...plan.accounts, account]
+  return touch({ ...plan, accounts, asset_buckets: bucketsFromAccounts(accounts) })
+}
+
+export function removeAccount(plan: Plan, accountId: string): Plan {
+  const accounts = plan.accounts.filter((account) => account.id !== accountId)
+  return touch({ ...plan, accounts, asset_buckets: bucketsFromAccounts(accounts) })
+}
+
+export function setTaxSettings(plan: Plan, patch: Partial<TaxSettings>): Plan {
+  const tax = { ...plan.tax, ...patch }
+  if (patch.state_preset === 'ny_nyc') Object.assign(tax, nyTaxPreset())
+  if (patch.state_preset === 'none') {
+    tax.state_ordinary_rate = 0
+    tax.state_ltcg_rate = 0
+  }
+  return touch({ ...plan, tax })
+}
+
+export function setWithdrawalSettings(plan: Plan, patch: Partial<WithdrawalSettings>): Plan {
+  return touch({ ...plan, withdrawals: { ...plan.withdrawals, ...patch } })
+}
+
+export function setRothPlan(plan: Plan, patch: Partial<RothConversionPlan>): Plan {
+  return touch({ ...plan, roth_conversion: { ...plan.roth_conversion, ...patch } })
+}
+
+export function setEstateSettings(plan: Plan, patch: Partial<EstateSettings>): Plan {
+  return touch({ ...plan, estate: { ...plan.estate, ...patch } })
+}
+
+export function setCharitablePlan(plan: Plan, patch: Partial<CharitablePlan>): Plan {
+  return touch({ ...plan, charitable: { ...plan.charitable, ...patch } })
+}
+
+export function setRiskModel(plan: Plan, model: RiskModel): Plan {
+  const preset = RISK_MODELS[model]
+  return touch({
+    ...plan,
+    allocation: { ...plan.allocation, risk_model: model },
+    assumptions: {
+      ...plan.assumptions,
+      real_return: preset.real_return,
+      volatility: preset.volatility,
+      firm_default_flag: false,
+    },
+  })
+}
+
+export function setAccountOwner(plan: Plan, accountId: string, owner: AccountOwner): Plan {
+  return updateAccount(plan, accountId, { owner })
 }
 
 export function upsertGoal(plan: Plan, goal: Goal): Plan {

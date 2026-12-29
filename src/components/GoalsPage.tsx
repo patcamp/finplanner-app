@@ -19,14 +19,26 @@ interface GoalsPageProps {
 
 const PRIORITIES: GoalPriority[] = ['need', 'want', 'wish']
 
+function isOneTimeGoal(goal: Goal): boolean {
+  if (goal.type === 'legacy') return true
+  if (goal.start_age == null && goal.end_age != null) return true
+  if (goal.start_age != null && goal.end_age != null && goal.start_age === goal.end_age) return true
+  return false
+}
+
 function timelineStyle(goal: Goal, currentAge: number, horizon: number) {
+  const span = Math.max(1, horizon - currentAge)
+  if (isOneTimeGoal(goal)) {
+    const age = goal.end_age ?? goal.start_age ?? horizon
+    const left = ((Math.min(horizon, Math.max(currentAge, age)) - currentAge) / span) * 100
+    return { left: `${left}%`, width: '12px', oneTime: true }
+  }
   const start = goal.start_age ?? currentAge
   const end = goal.end_age ?? horizon
-  const span = Math.max(1, horizon - currentAge)
   const left = ((Math.max(currentAge, start) - currentAge) / span) * 100
   const width = ((Math.min(horizon, end) - Math.max(currentAge, start)) / span) * 100
   const clampedWidth = Math.min(100 - left, Math.max(width, 3))
-  return { left: `${left}%`, width: `${clampedWidth}%` }
+  return { left: `${left}%`, width: `${clampedWidth}%`, oneTime: false }
 }
 
 export function GoalsPage({ plan, onPlanChange }: GoalsPageProps) {
@@ -201,10 +213,16 @@ export function GoalsPage({ plan, onPlanChange }: GoalsPageProps) {
                 </span>
               </div>
               <div className="timeline__track">
-                <i
-                  className={`timeline__bar timeline__bar--${goal.priority}`}
-                  style={timelineStyle(goal, currentAge, horizon)}
-                />
+                {(() => {
+                  const style = timelineStyle(goal, currentAge, horizon)
+                  return (
+                    <i
+                      className={`timeline__bar timeline__bar--${goal.priority}${style.oneTime ? ' timeline__bar--point' : ''}`}
+                      style={{ left: style.left, width: style.width }}
+                      title={style.oneTime ? 'One-time goal' : undefined}
+                    />
+                  )
+                })()}
               </div>
             </div>
           ))}
