@@ -28,7 +28,7 @@ export const FIRM_DEFAULT_ASSUMPTIONS: Assumptions = {
 }
 
 export const TARGET_FUNDED_SHARE = 0.9
-export const SUPPORTED_SPENDING_BOUND = 20_000_000
+export const SUPPORTED_SPENDING_BOUND = 10_000_000
 
 function scenarioCopy() {
   return DEFAULT_SCENARIOS.map((scenario) => ({
@@ -312,7 +312,7 @@ export function createHnwSamplePlan(now = '2026-12-20T00:00:00.000Z'): Plan {
         type: 'retirement_spending',
         name: 'Keep the New York life we have built',
         priority: 'need',
-        annual_amount: 480000,
+        annual_amount: 390000,
         start_age: 66,
         notes: 'After-tax household spending in today\'s dollars',
       },
@@ -324,6 +324,24 @@ export function createHnwSamplePlan(now = '2026-12-20T00:00:00.000Z'): Plan {
         annual_amount: 250000,
         start_age: 66,
         end_age: 67,
+      },
+      {
+        id: 'goal-voss-second-home',
+        type: 'major_purchase',
+        name: 'Buy a second home on the North Fork',
+        priority: 'want',
+        annual_amount: 900000,
+        start_age: 68,
+        end_age: 68,
+      },
+      {
+        id: 'goal-voss-philanthropy',
+        type: 'custom',
+        name: 'Make a major gift to the food bank',
+        priority: 'wish',
+        annual_amount: 400000,
+        start_age: 70,
+        end_age: 70,
       },
       {
         id: 'goal-voss-legacy',
@@ -362,8 +380,8 @@ export function createHnwSamplePlan(now = '2026-12-20T00:00:00.000Z'): Plan {
       },
     ],
     spending: {
-      baseline_annual: 510000,
-      retirement_baseline: 480000,
+      baseline_annual: 420000,
+      retirement_baseline: 390000,
       survivor_spending_percent: 0.72,
     },
     accounts,
@@ -408,7 +426,7 @@ export function createHnwSamplePlan(now = '2026-12-20T00:00:00.000Z'): Plan {
         id: 'stock-voss',
         name: 'Voss Analytics founder shares',
         owner: 'primary',
-        market_value: 4200000,
+        market_value: 5200000,
         cost_basis: 180000,
         diversify_years: 6,
         diversify_start_age: 64,
@@ -474,7 +492,7 @@ export function createHnwSamplePlan(now = '2026-12-20T00:00:00.000Z'): Plan {
       state_ltcg_rate: 0.109,
       display_basis: 'after_tax',
     },
-    withdrawals: { ...DEFAULT_WITHDRAWALS, strategy: 'bracket_fill', bracket_fill_rate: 0.24 },
+    withdrawals: { ...DEFAULT_WITHDRAWALS, strategy: 'conventional', bracket_fill_rate: 0.24 },
     roth_conversion: {
       enabled: true,
       start_age: 66,

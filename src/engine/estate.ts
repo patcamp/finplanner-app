@@ -80,12 +80,16 @@ export function householdFederalExemption(
   married: boolean,
   yearsFromNow: number,
   inflation: number,
+  dollarBasis: 'today' | 'nominal' = 'today',
 ): number {
+  // Today's-dollar plans keep the exemption in today's dollars. Indexing the
+  // exemption while the estate stays real would mix nominal and real dollars.
+  const indexed = settings.exemption_indexed && dollarBasis === 'nominal'
   const perPerson = indexedExemption(
     settings.federal_exemption_per_person || FEDERAL_ESTATE_EXEMPTION_2026,
     yearsFromNow,
     inflation,
-    settings.exemption_indexed,
+    indexed,
   )
   const remaining = Math.max(0, perPerson - Math.max(0, settings.lifetime_gifts_used))
   if (married && settings.portability) return remaining * 2
@@ -98,54 +102,55 @@ export function computeEstateTax(args: {
   married: boolean
   yearsFromNow: number
   inflation: number
+  dollarBasis?: 'today' | 'nominal'
 }): {
   federalExemption: number
   federalTax: number
   stateTax: number
   stateExemptionUsed: number
   nyCliffApplied: boolean
+  federalTaxableEstate: number
 } {
+  const dollarBasis = args.dollarBasis ?? 'today'
   const federalExemption = householdFederalExemption(
     args.settings,
     args.married,
     args.yearsFromNow,
     args.inflation,
+    dollarBasis,
   )
-  const federalTax = federalEstateTax(args.taxableEstate, federalExemption)
-  if (args.settings.state_estate_tax === 'none') {
-    return {
-      federalExemption,
-      federalTax,
-      stateTax: 0,
-      stateExemptionUsed: 0,
-      nyCliffApplied: false,
-    }
-  }
+  const indexState = args.settings.exemption_indexed && dollarBasis === 'nominal'
+
+  let stateTax = 0
+  let stateExemptionUsed = 0
+  let nyCliffApplied = false
   if (args.settings.state_estate_tax === 'ny') {
     const nyExemption = indexedExemption(
       args.settings.state_exemption || NY_ESTATE_EXEMPTION_2026,
       args.yearsFromNow,
       args.inflation,
-      args.settings.exemption_indexed,
+      indexState,
     )
     const ny = newYorkEstateTax(args.taxableEstate, nyExemption)
-    return {
-      federalExemption,
-      federalTax,
-      stateTax: ny.tax,
-      stateExemptionUsed: ny.exemptionUsed,
-      nyCliffApplied: ny.cliffApplied,
-    }
+    stateTax = ny.tax
+    stateExemptionUsed = ny.exemptionUsed
+    nyCliffApplied = ny.cliffApplied
+  } else if (args.settings.state_estate_tax === 'custom') {
+    stateExemptionUsed = Math.max(0, args.settings.state_exemption)
+    stateTax =
+      Math.max(0, args.taxableEstate - stateExemptionUsed) * Math.max(0, args.settings.state_rate)
   }
-  const customExemption = Math.max(0, args.settings.state_exemption)
-  const stateTax =
-    Math.max(0, args.taxableEstate - customExemption) * Math.max(0, args.settings.state_rate)
+
+  // State estate tax is deductible in arriving at the federal taxable estate.
+  const federalTaxableEstate = Math.max(0, args.taxableEstate - stateTax)
+  const federalTax = federalEstateTax(federalTaxableEstate, federalExemption)
   return {
     federalExemption,
     federalTax,
     stateTax,
-    stateExemptionUsed: customExemption,
-    nyCliffApplied: false,
+    stateExemptionUsed,
+    nyCliffApplied,
+    federalTaxableEstate,
   }
 }
 

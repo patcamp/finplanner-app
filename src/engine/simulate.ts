@@ -87,6 +87,7 @@ interface YearDetail {
   conversion: number
   gains: number
   ending: number
+  unmet: number
 }
 
 interface PathResult {
@@ -143,27 +144,32 @@ function cashContext(inputs: ResolvedInputs): CashFlowContext {
   }
 }
 
-function growSleeves(sleeves: SleeveBalances, annualReturn: number, fee: number): void {
+function growSleeves(
+  sleeves: SleeveBalances,
+  annualReturn: number,
+  fee: number,
+  inflation: number,
+): void {
   const growth = Math.max(0, 1 + annualReturn)
   const feeFactor = Math.max(0, 1 - fee)
   const apply = (value: number, cashLike = false) =>
     Math.max(0, value * (cashLike ? 1 : growth) * feeFactor)
+  // Cost basis is a nominal figure. In today's dollars it shrinks with inflation
+  // and does not rise just because the market value rose.
+  const basisDeflator = 1 / (1 + Math.max(0, inflation))
 
   sleeves.cash = apply(sleeves.cash, true)
-  const taxableBefore = sleeves.taxable
   sleeves.taxable = apply(sleeves.taxable)
-  if (taxableBefore > 0) {
-    sleeves.taxableBasis *= sleeves.taxable / taxableBefore
-  }
+  sleeves.taxableBasis = Math.min(sleeves.taxable, Math.max(0, sleeves.taxableBasis) * basisDeflator)
   sleeves.traditional = apply(sleeves.traditional)
   sleeves.roth = apply(sleeves.roth)
   sleeves.hsa = apply(sleeves.hsa)
   sleeves.college = apply(sleeves.college)
-  const concentratedBefore = sleeves.concentrated
   sleeves.concentrated = apply(sleeves.concentrated)
-  if (concentratedBefore > 0) {
-    sleeves.concentratedBasis *= sleeves.concentrated / concentratedBefore
-  }
+  sleeves.concentratedBasis = Math.min(
+    sleeves.concentrated,
+    Math.max(0, sleeves.concentratedBasis) * basisDeflator,
+  )
   sleeves.alternatives = apply(sleeves.alternatives)
 }
 
@@ -420,7 +426,7 @@ function stepYear(
       ? advisoryFeeAmount(sleeveTotal(sleeves), plan.allocation.advisory_fee_tiers) /
         sleeveTotal(sleeves)
       : 0
-  growSleeves(sleeves, annualReturn, feeRate)
+  growSleeves(sleeves, annualReturn, feeRate, inputs.assumptions.inflation)
 
   const payout = insurancePayout(plan, age)
   if (payout > 0) sleeves.cash += payout
@@ -533,8 +539,13 @@ function stepYear(
         callNeed
 
   let need = Math.max(0, spendingForPortfolio - portfolioIncome - rmdTaxable - crtIncome)
+  const ordinaryRoom = roomInBracket(
+    lastTax.ordinaryTaxable,
+    filingForPlan(plan, survivorFactor(plan, age) < 1),
+    plan.withdrawals.bracket_fill_rate,
+  )
   if (!afterTax) {
-    const drawn = withdrawFromSleeves(sleeves, need, plan.withdrawals.strategy)
+    const drawn = withdrawFromSleeves(sleeves, need, plan.withdrawals.strategy, ordinaryRoom)
     Object.assign(sleeves, drawn.sleeves)
     gains += drawn.realizedGains
     withdrawal = need - drawn.unmet
@@ -552,7 +563,12 @@ function stepYear(
   } else {
     for (let i = 0; i < 5; i += 1) {
       const snapshot = { ...sleeves }
-      const drawn = withdrawFromSleeves(snapshot, need, plan.withdrawals.strategy)
+      const drawn = withdrawFromSleeves(
+        snapshot,
+        need,
+        plan.withdrawals.strategy,
+        ordinaryRoom,
+      )
       const trialGains = gains + drawn.realizedGains
       lastTax = taxForYear(plan, age, {
         wages: wagesForTax,
@@ -574,7 +590,12 @@ function stepYear(
       }
       need = nextNeed
     }
-    const drawn = withdrawFromSleeves(sleeves, need, plan.withdrawals.strategy)
+    const drawn = withdrawFromSleeves(
+      sleeves,
+      need,
+      plan.withdrawals.strategy,
+      ordinaryRoom,
+    )
     Object.assign(sleeves, drawn.sleeves)
     gains += drawn.realizedGains
     withdrawal = need - drawn.unmet
@@ -619,6 +640,7 @@ function stepYear(
     conversion,
     gains,
     ending,
+    unmet: Math.max(0, spendingForPortfolio + (afterTax ? taxTotal : 0) - portfolioIncome - rmdTaxable - crtIncome - withdrawal),
   }
 }
 
@@ -652,13 +674,14 @@ function projectPath(
           conversion: 0,
           gains: 0,
           ending: 0,
+          unmet: 0,
         }
       : stepYear(inputs, sleeves, age, yearIndex, annualReturn)
     details.push(detail)
     lifetimeTaxes += detail.tax
     irmaaTotal += detail.irmaa
     values.push(detail.ending)
-    if (!depleted && detail.ending <= 0) {
+    if (!depleted && (detail.ending <= 0 || detail.unmet > 1000)) {
       depleted = true
       depletionAge = age + 1
     }
@@ -813,7 +836,12 @@ export function monteCarloSupportedSpending(
   }
 
   let low = 0
-  let high = Math.max(80_000, inputs.retirementSpending * 2, 120_000)
+  let high = Math.max(
+    80_000,
+    inputs.retirementSpending * 2,
+    inputs.startingPortfolio * 0.06,
+    120_000,
+  )
   while (shareAt(high) >= TARGET_FUNDED_SHARE && high < SUPPORTED_SPENDING_BOUND) {
     high = Math.min(SUPPORTED_SPENDING_BOUND, high * 2)
   }
@@ -1089,6 +1117,7 @@ function afterTaxEstateValue(plan: Plan, sleeves: SleeveBalances, netWorthNow: n
     married,
     yearsFromNow: years,
     inflation: plan.assumptions.inflation,
+    dollarBasis: 'today',
   })
   const ira = sleeves.traditional
   const inheritedIraTax = ira * Math.max(0, plan.estate.heir_ordinary_rate)
@@ -1126,21 +1155,14 @@ function compareStrategies(plan: Plan, seed: number): {
   ]
   const withdrawal = strategies.map((item) => {
     const draft = clonePlan(plan)
-    draft.withdrawals.strategy = item.id === 'bracket_fill' ? 'conventional' : item.id
-    if (item.id === 'bracket_fill') {
-      draft.withdrawals.strategy = 'conventional'
-      draft.roth_conversion = {
-        ...draft.roth_conversion,
-        enabled: true,
-        target_bracket: draft.withdrawals.bracket_fill_rate,
-      }
-    }
+    draft.withdrawals.strategy = item.id
+    draft.roth_conversion = { ...draft.roth_conversion, enabled: false }
     const result = simulatePlan(draft, {
       trials: COMPARISON_TRIALS,
       seed,
       includeDrivers: false,
       includeSupportedSpending: false,
-      includeCashFlow: false,
+      includeCashFlow: true,
       includeComparisons: false,
     })
     return {
@@ -1224,13 +1246,15 @@ function buildOutcomeCopy(
   supported: SupportedSpendingResult,
 ): { primary_outcome: string; success_range: string } {
   const spendingLabel = supported.above_bound
-    ? `above ${formatMoney(supported.bound)}`
+    ? `more than ${formatMoney(supported.bound)}`
     : formatMoney(supported.amount)
   const basis =
     inputs.plan.tax.display_basis === 'before_tax' ? 'before tax' : 'after tax'
   return {
     primary_outcome: `Funded through age ${inputs.longevityAge} in ${fundedPhrase(successRate)}.`,
-    success_range: `Monte Carlo supported spending is about ${spendingLabel} a year, compared with the ${formatMoney(inputs.retirementSpending)} goal. Figures are ${basis} and in today's dollars.`,
+    success_range: supported.above_bound
+      ? `Supported spending is ${spendingLabel} a year, compared with the ${formatMoney(inputs.retirementSpending)} goal. Figures are ${basis} and in today's dollars.`
+      : `Supported spending is about ${spendingLabel} a year, compared with the ${formatMoney(inputs.retirementSpending)} goal. Figures are ${basis} and in today's dollars.`,
   }
 }
 
