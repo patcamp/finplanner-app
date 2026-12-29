@@ -1,5 +1,6 @@
-import { createBlankPlan, createSamplePlan } from '../data/defaults'
+import { createBlankPlan, createHnwSamplePlan, createSamplePlan } from '../data/defaults'
 import { DEFAULT_SCENARIOS } from '../data/scenarios'
+import { migratePlanShape } from '../engine/migrate'
 import type { ClientBook, ClientRecord, Plan } from '../types/plan'
 
 export const PLAN_STORAGE_KEY = 'finplanner.plan.v1'
@@ -27,7 +28,7 @@ function isPlanShape(value: unknown): value is Plan {
     plan.household &&
       Array.isArray(plan.household.members) &&
       Array.isArray(plan.goals) &&
-      Array.isArray(plan.asset_buckets) &&
+      (Array.isArray(plan.asset_buckets) || Array.isArray(plan.accounts)) &&
       plan.assumptions &&
       plan.spending,
   )
@@ -36,7 +37,7 @@ function isPlanShape(value: unknown): value is Plan {
 function isClientBook(value: unknown): value is ClientBook {
   if (!value || typeof value !== 'object') return false
   const book = value as Partial<ClientBook>
-  return book.version === 2 && Array.isArray(book.clients)
+  return (book.version === 2 || book.version === 3) && Array.isArray(book.clients)
 }
 
 export function normalizePlan(plan: Plan): Plan {
@@ -53,7 +54,7 @@ export function normalizePlan(plan: Plan): Plan {
     ),
   ]
 
-  return {
+  const merged: Plan = {
     ...sample,
     ...plan,
     household: {
@@ -75,18 +76,24 @@ export function normalizePlan(plan: Plan): Plan {
         plan.spending.survivor_spending_percent ?? sample.spending.survivor_spending_percent,
     },
     asset_buckets:
-      plan.asset_buckets.length > 0 ? plan.asset_buckets : sample.asset_buckets,
+      plan.asset_buckets?.length > 0 ? plan.asset_buckets : sample.asset_buckets,
     assumptions: { ...sample.assumptions, ...plan.assumptions },
     scenarios,
   }
+
+  return migratePlanShape(merged)
 }
 
 function sampleBook(): ClientBook {
-  const plan = createSamplePlan()
+  const hale = createSamplePlan()
+  const voss = createHnwSamplePlan()
   return {
-    version: 2,
-    clients: [{ id: plan.household.id, plan }],
-    activeClientId: plan.household.id,
+    version: 3,
+    clients: [
+      { id: hale.household.id, plan: hale },
+      { id: voss.household.id, plan: voss },
+    ],
+    activeClientId: hale.household.id,
   }
 }
 
@@ -99,7 +106,7 @@ function migrateLegacyPlan(storage: StorageLike): ClientBook | null {
     const plan = normalizePlan(parsed)
     const id = plan.household.id || plan.id
     return {
-      version: 2,
+      version: 3,
       clients: [{ id, plan }],
       activeClientId: id,
     }
@@ -116,7 +123,7 @@ export function loadClientBook(storage: StorageLike | null = defaultStorage()): 
       const parsed: unknown = JSON.parse(raw)
       if (isClientBook(parsed) && parsed.clients.length > 0) {
         return {
-          version: 2,
+          version: 3,
           clients: parsed.clients
             .filter((client) => client && isPlanShape(client.plan))
             .map((client) => ({
@@ -143,18 +150,18 @@ export function saveClientBook(
   storage: StorageLike | null = defaultStorage(),
 ): void {
   if (!storage) return
-  storage.setItem(CLIENTS_STORAGE_KEY, JSON.stringify(book))
+  storage.setItem(CLIENTS_STORAGE_KEY, JSON.stringify({ ...book, version: 3 }))
 }
 
 export function exportClientBook(book: ClientBook): string {
-  return JSON.stringify(book, null, 2)
+  return JSON.stringify({ ...book, version: 3 }, null, 2)
 }
 
 export function importClientBook(raw: string): ClientBook {
   const parsed: unknown = JSON.parse(raw)
   if (isClientBook(parsed)) {
     return {
-      version: 2,
+      version: 3,
       clients: parsed.clients
         .filter((client) => client && isPlanShape(client.plan))
         .map((client) => ({
@@ -167,7 +174,7 @@ export function importClientBook(raw: string): ClientBook {
   if (isPlanShape(parsed)) {
     const plan = normalizePlan(parsed)
     const id = plan.household.id || plan.id
-    return { version: 2, clients: [{ id, plan }], activeClientId: id }
+    return { version: 3, clients: [{ id, plan }], activeClientId: id }
   }
   throw new Error('The file is not a recognized planning export.')
 }
@@ -208,7 +215,7 @@ export function savePlan(plan: Plan, storage: StorageLike | null = defaultStorag
     existing >= 0
       ? book.clients.map((client, index) => (index === existing ? { id, plan } : client))
       : [...book.clients, { id, plan }]
-  saveClientBook({ version: 2, clients: nextClients, activeClientId: id }, storage)
+  saveClientBook({ version: 3, clients: nextClients, activeClientId: id }, storage)
 }
 
 export function clearStoredPlan(storage: StorageLike | null = defaultStorage()): void {

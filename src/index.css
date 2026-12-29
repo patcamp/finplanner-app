@@ -628,6 +628,96 @@ h2 {
   background: var(--gold);
 }
 
+.timeline__bar--point {
+  width: 14px !important;
+  height: 14px;
+  top: 1px;
+  border-radius: 99px;
+  margin-left: -7px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 55%, white);
+}
+
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin: 8px 0 4px;
+}
+
+.driver-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.driver-row {
+  display: grid;
+  grid-template-columns: 160px 90px 64px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  font-size: 12px;
+}
+
+.driver-row p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.impact {
+  font-family: var(--label);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+
+.impact--high {
+  color: #8a4b3a;
+}
+
+.impact--medium {
+  color: var(--navy);
+}
+
+.impact--low {
+  color: var(--text-secondary);
+}
+
+.estate-bars {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.estate-bars > div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) 88px;
+  gap: 8px;
+  align-items: center;
+}
+
+.estate-bars i {
+  display: block;
+  height: 14px;
+  background: var(--navy);
+  border-radius: 99px;
+}
+
+.estate-bars__charity {
+  background: var(--gold) !important;
+}
+
+.estate-bars__tax {
+  background: #8a4b3a !important;
+}
+
+.workspace__tabs--wrap {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.report__page + .report__page {
+  margin-top: 18px;
+}
+
 .modal {
   position: fixed;
   inset: 0;
@@ -778,6 +868,8 @@ h2 {
   .report__page {
     gap: 6px;
     font-size: 12px;
+    break-after: page;
+    page-break-after: always;
   }
 
   .report h1 {

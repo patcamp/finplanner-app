@@ -68,6 +68,42 @@ export const DEFAULT_SCENARIOS: Scenario[] = [
       behavioral_case: 'retirement_downturn',
     },
   },
+  {
+    id: 'scenario-crash-2008',
+    name: '2008-style crash at retirement',
+    type: 'behavioral',
+    overrides: { behavioral_case: 'crash_2008' },
+  },
+  {
+    id: 'scenario-inflation-1970s',
+    name: '1970s-style inflation',
+    type: 'behavioral',
+    overrides: { behavioral_case: 'inflation_1970s' },
+  },
+  {
+    id: 'scenario-ltc',
+    name: 'Long-term care event',
+    type: 'behavioral',
+    overrides: { behavioral_case: 'long_term_care' },
+  },
+  {
+    id: 'scenario-early-death-primary',
+    name: 'Early death of the primary client',
+    type: 'behavioral',
+    overrides: { behavioral_case: 'early_death_primary' },
+  },
+  {
+    id: 'scenario-early-death-spouse',
+    name: 'Early death of the spouse',
+    type: 'behavioral',
+    overrides: { behavioral_case: 'early_death_spouse' },
+  },
+  {
+    id: 'scenario-stock-drawdown',
+    name: 'Concentrated stock falls 50%',
+    type: 'behavioral',
+    overrides: { behavioral_case: 'concentrated_drawdown' },
+  },
 ]
 
 export const COMPARISON_SCENARIO_IDS = [
@@ -83,4 +119,15 @@ export const COMPARISON_SCENARIO_IDS = [
 export const BEHAVIORAL_SCENARIO_IDS = [
   'scenario-go-to-cash',
   'scenario-downturn',
+] as const
+
+export const STRESS_SCENARIO_IDS = [
+  'scenario-go-to-cash',
+  'scenario-downturn',
+  'scenario-crash-2008',
+  'scenario-inflation-1970s',
+  'scenario-ltc',
+  'scenario-early-death-primary',
+  'scenario-early-death-spouse',
+  'scenario-stock-drawdown',
 ] as const

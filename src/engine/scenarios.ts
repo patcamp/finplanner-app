@@ -1,21 +1,39 @@
 import { rescaleSocialSecurityBenefit } from '../lib/socialSecurity'
 import type { Plan, Scenario, ScenarioOverrides } from '../types/plan'
 import type { BehavioralDelta, ResultSummary } from '../types/result'
+import { migratePlanShape } from './migrate'
 
 export function clonePlan(plan: Plan): Plan {
+  const ready = migratePlanShape(plan)
   return {
-    ...plan,
+    ...ready,
     household: {
-      ...plan.household,
-      members: plan.household.members.map((member) => ({ ...member })),
+      ...ready.household,
+      members: ready.household.members.map((member) => ({ ...member })),
     },
-    goals: plan.goals.map((goal) => ({ ...goal })),
-    income_streams: plan.income_streams.map((stream) => ({ ...stream })),
-    spending: { ...plan.spending },
-    asset_buckets: plan.asset_buckets.map((bucket) => ({ ...bucket })),
-    liabilities: plan.liabilities?.map((liability) => ({ ...liability })),
-    assumptions: { ...plan.assumptions },
-    scenarios: plan.scenarios.map((scenario) => ({
+    goals: ready.goals.map((goal) => ({ ...goal })),
+    income_streams: ready.income_streams.map((stream) => ({ ...stream })),
+    spending: { ...ready.spending },
+    asset_buckets: ready.asset_buckets.map((bucket) => ({ ...bucket })),
+    accounts: ready.accounts.map((account) => ({ ...account })),
+    real_estate: ready.real_estate.map((item) => ({ ...item })),
+    businesses: ready.businesses.map((item) => ({ ...item })),
+    concentrated_positions: ready.concentrated_positions.map((item) => ({ ...item })),
+    alternatives: ready.alternatives.map((item) => ({ ...item })),
+    insurance: ready.insurance.map((item) => ({ ...item })),
+    liabilities: ready.liabilities?.map((liability) => ({ ...liability })),
+    assumptions: { ...ready.assumptions },
+    tax: { ...ready.tax },
+    withdrawals: { ...ready.withdrawals },
+    roth_conversion: { ...ready.roth_conversion },
+    estate: { ...ready.estate },
+    charitable: { ...ready.charitable },
+    allocation: {
+      ...ready.allocation,
+      advisory_fee_tiers: ready.allocation.advisory_fee_tiers.map((tier) => ({ ...tier })),
+    },
+    stress: { ...ready.stress },
+    scenarios: ready.scenarios.map((scenario) => ({
       ...scenario,
       overrides: { ...scenario.overrides },
     })),
@@ -48,6 +66,13 @@ function applySocialSecurityClaimAge(plan: Plan, claimAge: number): void {
       start_age: nextAge,
     }
   })
+}
+
+function enableStress(plan: Plan, notes: string): void {
+  plan.assumptions.sequence_stress_enabled = true
+  plan.assumptions.sequence_stress_start = 'retirement'
+  plan.assumptions.firm_default_flag = false
+  plan.assumptions.notes = notes
 }
 
 export function applyOverrides(plan: Plan, overrides: ScenarioOverrides): Plan {
@@ -86,23 +111,63 @@ export function applyOverrides(plan: Plan, overrides: ScenarioOverrides): Plan {
     applySocialSecurityClaimAge(next, overrides.social_security_claim_age)
   }
   if (overrides.behavioral_case === 'cash_after_drop' || overrides.sequence_stress_years != null) {
-    next.assumptions.sequence_stress_enabled = true
+    enableStress(
+      next,
+      'Behavioral case: at the start of retirement, a 20% decline, then a year in cash, then the plan assumptions resume.',
+    )
     next.assumptions.behavioral_case = 'cash_after_drop'
     next.assumptions.sequence_stress_years = overrides.sequence_stress_years ?? 1
     next.assumptions.sequence_stress_drawdown = overrides.sequence_stress_drawdown ?? 0.2
     next.assumptions.sequence_stress_return = overrides.sequence_stress_return ?? 0
-    next.assumptions.sequence_stress_start = 'retirement'
-    next.assumptions.firm_default_flag = false
-    next.assumptions.notes =
-      'Behavioral case: at the start of retirement, a 20% decline, then a year in cash, then the plan assumptions resume.'
   }
   if (overrides.behavioral_case === 'retirement_downturn') {
-    next.assumptions.sequence_stress_enabled = true
+    enableStress(
+      next,
+      'Behavioral case: the first three retirement years follow a downturn path of -15%, -8%, then +2% real returns.',
+    )
     next.assumptions.behavioral_case = 'retirement_downturn'
-    next.assumptions.sequence_stress_start = 'retirement'
+  }
+  if (overrides.behavioral_case === 'crash_2008') {
+    enableStress(
+      next,
+      'Historical-style case: a 2008-like decline at retirement, then a partial recovery. Illustrative, not a replay of market history.',
+    )
+    next.assumptions.behavioral_case = 'crash_2008'
+  }
+  if (overrides.behavioral_case === 'inflation_1970s') {
+    enableStress(
+      next,
+      'Historical-style case: a 1970s-like stretch of high inflation and low real returns at retirement.',
+    )
+    next.assumptions.behavioral_case = 'inflation_1970s'
+    next.assumptions.inflation = Math.max(next.assumptions.inflation, 0.06)
+  }
+  if (overrides.behavioral_case === 'long_term_care') {
+    next.assumptions.behavioral_case = 'long_term_care'
     next.assumptions.firm_default_flag = false
     next.assumptions.notes =
-      'Behavioral case: the first three retirement years follow a downturn path of -15%, -8%, then +2% real returns.'
+      'A long-term-care event adds several years of extra cost later in the plan.'
+  }
+  if (overrides.behavioral_case === 'early_death_primary') {
+    next.assumptions.behavioral_case = 'early_death_primary'
+    const primary = next.household.members.find((item) => item.role === 'primary')
+    if (primary) primary.longevity_age = Math.max(primary.current_age + 1, next.stress.early_death_age)
+    next.assumptions.notes =
+      'The primary client dies earlier than planned. Survivor spending, Social Security, and life insurance are applied.'
+  }
+  if (overrides.behavioral_case === 'early_death_spouse') {
+    next.assumptions.behavioral_case = 'early_death_spouse'
+    const partner = next.household.members.find((item) => item.role === 'partner')
+    if (partner) partner.longevity_age = Math.max(partner.current_age + 1, next.stress.early_death_age)
+    next.assumptions.notes =
+      'The spouse dies earlier than planned. Survivor spending, Social Security, and life insurance are applied.'
+  }
+  if (overrides.behavioral_case === 'concentrated_drawdown') {
+    enableStress(
+      next,
+      'The concentrated stock position falls 50% at retirement and stays at the lower value.',
+    )
+    next.assumptions.behavioral_case = 'concentrated_drawdown'
   }
 
   return next
@@ -136,7 +201,12 @@ export function buildBehavioralDelta(
 ): BehavioralDelta {
   const fundedDelta = stressed.success_rate - base.success_rate
   const spendingDelta = stressed.supported_annual_spending - base.supported_annual_spending
-  const fundedDirection = fundedDelta < 0 ? 'fewer' : 'more'
+  const fundedDirection =
+    Math.abs(fundedDelta) < 0.005
+      ? 'the same as'
+      : fundedDelta < 0
+        ? 'fewer than'
+        : 'more than'
   return {
     scenario_name: scenario.name,
     base_success_rate: base.success_rate,
@@ -145,6 +215,6 @@ export function buildBehavioralDelta(
     base_supported_spending: base.supported_annual_spending,
     scenario_supported_spending: stressed.supported_annual_spending,
     supported_spending_delta: spendingDelta,
-    summary: `${scenario.name} leaves ${fundedPhrase(stressed.success_rate)} funded, ${fundedDirection} than the base plan at ${fundedPhrase(base.success_rate)}. Supported spending moves from ${formatMoney(base.supported_annual_spending)} to ${formatMoney(stressed.supported_annual_spending)} a year.`,
+    summary: `${scenario.name} leaves ${fundedPhrase(stressed.success_rate)} funded, ${fundedDirection} the base plan at ${fundedPhrase(base.success_rate)}. Supported spending moves from ${formatMoney(base.supported_annual_spending)} to ${formatMoney(stressed.supported_annual_spending)} a year.`,
   }
 }

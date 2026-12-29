@@ -1,4 +1,6 @@
-import type { Assumptions } from './plan'
+import type { Assumptions, TaxBasis, WithdrawalStrategy } from './plan'
+import type { EstateBreakdown } from '../engine/estate'
+import type { NetWorthSummary } from '../engine/balanceSheet'
 
 export interface TrajectoryPoint {
   year: number
@@ -53,6 +55,15 @@ export interface CashFlowYear {
   portfolio_contribution: number
   ending_balance: number
   survivor: boolean
+  federal_tax: number
+  state_tax: number
+  niit: number
+  irmaa: number
+  total_tax: number
+  rmd: number
+  qcd: number
+  roth_conversion: number
+  realized_gains: number
 }
 
 export interface SupportedSpendingResult {
@@ -61,6 +72,16 @@ export interface SupportedSpendingResult {
   bound: number
   target_funded_share: number
   funded_share_at_amount: number
+}
+
+export interface StrategyComparisonRow {
+  id: string
+  name: string
+  lifetime_taxes: number
+  ending_after_tax_wealth: number
+  funded_share: number
+  irmaa_total: number
+  after_tax_estate_to_heirs: number
 }
 
 export interface ResultSummary {
@@ -87,5 +108,13 @@ export interface ResultSummary {
   supported_annual_spending: number
   supported_spending_above_bound: boolean
   supported_spending_bound: number
-  tax_basis: 'before_tax'
+  tax_basis: TaxBasis
+  net_worth: NetWorthSummary
+  estate: EstateBreakdown
+  lifetime_taxes: number
+  withdrawal_strategy: WithdrawalStrategy
+  withdrawal_comparison: StrategyComparisonRow[]
+  roth_comparison: StrategyComparisonRow[]
+  concentrated_hold_ending: number
+  concentrated_diversify_ending: number
 }

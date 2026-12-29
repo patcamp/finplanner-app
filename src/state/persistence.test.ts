@@ -40,8 +40,8 @@ describe('client persistence', () => {
 
     saveClientBook(
       {
-        version: 2,
-        clients: [
+      version: 3,
+      clients: [
           { id: first.household.id, plan: first },
           { id: second.household.id, plan: second },
         ],
@@ -76,7 +76,7 @@ describe('client persistence', () => {
   it('round-trips JSON export and import', () => {
     const plan = createSamplePlan()
     const book = {
-      version: 2 as const,
+      version: 3 as const,
       clients: [{ id: plan.household.id, plan }],
       activeClientId: plan.household.id,
     }

@@ -7,7 +7,7 @@ import {
   retirementGoal,
   retirementSpending,
 } from '../data/defaults'
-import { BEHAVIORAL_SCENARIO_IDS, COMPARISON_SCENARIO_IDS } from '../data/scenarios'
+import { COMPARISON_SCENARIO_IDS, STRESS_SCENARIO_IDS } from '../data/scenarios'
 import { simulatePlanAsync } from '../engine/simulateClient'
 import { findScenario } from '../engine/scenarios'
 import { supportedSpendingLabel } from '../lib/copy'
@@ -27,7 +27,13 @@ import type { ResultSummary } from '../types/result'
 import { FanChart } from './FanChart'
 import { NumberField } from './NumberField'
 
-type WorkspaceTab = 'projection' | 'cashflow' | 'scenarios' | 'behavior'
+type WorkspaceTab =
+  | 'projection'
+  | 'cashflow'
+  | 'strategies'
+  | 'estate'
+  | 'scenarios'
+  | 'stress'
 
 interface PlanWorkspaceProps {
   plan: Plan
@@ -38,7 +44,10 @@ interface PlanWorkspaceProps {
   onReport: () => void
 }
 
-const LIVE_OPTIONS = { includeDrivers: false } as const
+const LIVE_OPTIONS = {
+  includeDrivers: false,
+  includeComparisons: false,
+} as const
 
 export function PlanWorkspace({
   plan,
@@ -50,18 +59,30 @@ export function PlanWorkspace({
 }: PlanWorkspaceProps) {
   const [tab, setTab] = useState<WorkspaceTab>('projection')
   const [scenarioResults, setScenarioResults] = useState<Record<string, ResultSummary>>({})
-  const [behaviorId, setBehaviorId] = useState<string>(BEHAVIORAL_SCENARIO_IDS[0])
+  const [stressId, setStressId] = useState<string>(STRESS_SCENARIO_IDS[0])
   const member = primaryMember(plan)
   const goal = retirementGoal(plan)
   const spending = retirementSpending(plan)
 
   useEffect(() => {
-    if (tab !== 'scenarios' && tab !== 'behavior') return
+    if (tab !== 'scenarios' && tab !== 'stress') return
     let cancelled = false
     const ids =
-      tab === 'behavior'
-        ? ['scenario-base', ...BEHAVIORAL_SCENARIO_IDS]
-        : ['scenario-base', ...COMPARISON_SCENARIO_IDS, ...plan.scenarios.filter((item) => item.type === 'what_if' && !COMPARISON_SCENARIO_IDS.includes(item.id as typeof COMPARISON_SCENARIO_IDS[number])).map((item) => item.id)]
+      tab === 'stress'
+        ? ['scenario-base', ...STRESS_SCENARIO_IDS]
+        : [
+            'scenario-base',
+            ...COMPARISON_SCENARIO_IDS,
+            ...plan.scenarios
+              .filter(
+                (item) =>
+                  item.type === 'what_if' &&
+                  !COMPARISON_SCENARIO_IDS.includes(
+                    item.id as (typeof COMPARISON_SCENARIO_IDS)[number],
+                  ),
+              )
+              .map((item) => item.id),
+          ]
 
     Promise.all(
       ids.map(async (id) => {
@@ -99,13 +120,18 @@ export function PlanWorkspace({
   }, [plan, scenarioResults])
 
   const baseResult = scenarioResults['scenario-base'] ?? result
-  const baseComparison = baseResult
-  const behaviorScenario = findScenario(plan, behaviorId)
-  const behaviorResult = scenarioResults[behaviorId]
+  const stressScenario = findScenario(plan, stressId)
+  const stressResult = scenarioResults[stressId]
+  const basisLabel = plan.tax.display_basis === 'before_tax' ? 'Before tax' : 'After tax'
 
   if (!result) {
     return <div className="workspace workspace--loading">Preparing the plan…</div>
   }
+
+  const estateTotal = Math.max(
+    1,
+    result.estate.heirsNet + result.estate.charity + result.estate.totalTax,
+  )
 
   return (
     <div className="workspace">
@@ -119,8 +145,10 @@ export function PlanWorkspace({
             [
               ['projection', 'Projection'],
               ['cashflow', 'Cash flow'],
+              ['strategies', 'Strategies'],
+              ['estate', 'Estate'],
               ['scenarios', 'Scenarios'],
-              ['behavior', 'Behavior'],
+              ['stress', 'Stress'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -150,7 +178,7 @@ export function PlanWorkspace({
           <NumberField
             compact
             id="rail-portfolio"
-            label="Portfolio"
+            label="Investable assets"
             value={Math.round(portfolioValue(plan))}
             min={0}
             step={10000}
@@ -176,7 +204,7 @@ export function PlanWorkspace({
             value={spending}
             min={0}
             step={1000}
-            sliderMax={300000}
+            sliderMax={Math.max(300000, spending * 1.5)}
             prefix="$"
             onChange={(value) => onPlanChange(setRetirementSpending(plan, value))}
           />
@@ -234,14 +262,15 @@ export function PlanWorkspace({
             Reset illustrative assumptions
           </button>
           <p className="rail-note">
-            Today&apos;s dollars, before tax. {pending ? 'Updating…' : '1,000 seeded paths.'}
+            Today&apos;s dollars, {basisLabel.toLowerCase()}.{' '}
+            {pending ? 'Updating…' : '1,000 seeded paths.'}
           </p>
         </aside>
 
         <section className="workspace__main">
           {tab === 'projection' ? (
             <>
-              <p className="eyebrow">Base plan · Before tax</p>
+              <p className="eyebrow">Base plan · {basisLabel}</p>
               <h2 className="headline">{result.primary_outcome}</h2>
               <div className="headline-metrics">
                 <div>
@@ -270,31 +299,42 @@ export function PlanWorkspace({
                 retirementAge={result.retirement_age}
                 compact
               />
+              <div className="driver-list">
+                <p className="eyebrow">What moves the plan</p>
+                {result.key_drivers.map((driver) => (
+                  <div key={driver.id} className="driver-row">
+                    <strong>{driver.label}</strong>
+                    <span>{driver.value}</span>
+                    <span className={`impact impact--${driver.impact}`}>{driver.impact}</span>
+                    <p>{driver.explanation}</p>
+                  </div>
+                ))}
+              </div>
               <p className="assumption-note">{REAL_RETURN_EXPLANATION}</p>
             </>
           ) : null}
 
           {tab === 'cashflow' ? (
             <div className="cashflow">
-              <h2>Yearly cash flow in today&apos;s dollars</h2>
+              <h2>Yearly cash flow and taxes in today&apos;s dollars</h2>
               <p className="lede">
-                Straight-line path. Before retirement, salary is shown for context and the
-                portfolio receives the annual savings amount. After retirement, remaining
-                salary and other income offset spending. Survivor years keep the larger
-                Social Security benefit.
+                Straight-line path. Taxes include federal income tax, state tax, the net
+                investment income tax, and Medicare IRMAA. Required distributions and Roth
+                conversions are shown when they apply.
               </p>
               <div className="table-scroll">
                 <table className="data-table data-table--dense">
                   <thead>
                     <tr>
                       <th>Age</th>
-                      <th>Salary</th>
-                      <th>Social Security</th>
-                      <th>Pension</th>
-                      <th>Other</th>
+                      <th>Income</th>
                       <th>Spending</th>
-                      <th>Goals</th>
                       <th>Withdrawal</th>
+                      <th>Tax</th>
+                      <th>Gains</th>
+                      <th>RMD</th>
+                      <th>QCD</th>
+                      <th>Roth conversion</th>
                       <th>Ending balance</th>
                     </tr>
                   </thead>
@@ -305,18 +345,142 @@ export function PlanWorkspace({
                           {row.age}
                           {row.survivor ? ' · survivor' : ''}
                         </td>
-                        <td>{formatMoneyExact(row.salary)}</td>
-                        <td>{formatMoneyExact(row.social_security)}</td>
-                        <td>{formatMoneyExact(row.pension)}</td>
-                        <td>{formatMoneyExact(row.other_income)}</td>
-                        <td>{formatMoneyExact(row.living_spending)}</td>
-                        <td>{formatMoneyExact(row.goal_outflows)}</td>
+                        <td>{formatMoneyExact(row.total_income)}</td>
+                        <td>{formatMoneyExact(row.living_spending + row.goal_outflows)}</td>
                         <td>{formatMoneyExact(row.portfolio_withdrawal)}</td>
+                        <td>{formatMoneyExact(row.total_tax)}</td>
+                        <td>{formatMoneyExact(row.realized_gains)}</td>
+                        <td>{formatMoneyExact(row.rmd)}</td>
+                        <td>{formatMoneyExact(row.qcd)}</td>
+                        <td>{formatMoneyExact(row.roth_conversion)}</td>
                         <td>{formatMoneyExact(row.ending_balance)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          ) : null}
+
+          {tab === 'strategies' ? (
+            <div className="strategies">
+              <h2>Withdrawal order and Roth conversions</h2>
+              <p className="lede">
+                Each row uses the same household. Lifetime taxes, ending wealth, funded share,
+                Medicare surcharge, and the after-tax amount left to heirs are compared.
+              </p>
+              <h3>Withdrawal order</h3>
+              <table className="data-table data-table--dense">
+                <thead>
+                  <tr>
+                    <th>Approach</th>
+                    <th>Lifetime taxes</th>
+                    <th>Ending wealth</th>
+                    <th>Funded</th>
+                    <th>To heirs</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.withdrawal_comparison.map((row) => (
+                    <tr key={row.id}>
+                      <td>{row.name}</td>
+                      <td>{formatMoney(row.lifetime_taxes)}</td>
+                      <td>{formatMoney(row.ending_after_tax_wealth)}</td>
+                      <td>{Math.round(row.funded_share * 100)}%</td>
+                      <td>{formatMoney(row.after_tax_estate_to_heirs)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <h3>Roth conversions</h3>
+              <table className="data-table data-table--dense">
+                <thead>
+                  <tr>
+                    <th>Approach</th>
+                    <th>Lifetime taxes</th>
+                    <th>IRMAA</th>
+                    <th>Funded</th>
+                    <th>After-tax to heirs</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.roth_comparison.map((row) => (
+                    <tr key={row.id}>
+                      <td>{row.name}</td>
+                      <td>{formatMoney(row.lifetime_taxes)}</td>
+                      <td>{formatMoney(row.irmaa_total)}</td>
+                      <td>{Math.round(row.funded_share * 100)}%</td>
+                      <td>{formatMoney(row.after_tax_estate_to_heirs)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {result.concentrated_hold_ending > 0 ? (
+                <p className="assumption-note">
+                  Holding the concentrated stock leaves about{' '}
+                  {formatMoney(result.concentrated_hold_ending)} at the horizon. Selling it down
+                  on the planned schedule leaves about{' '}
+                  {formatMoney(result.concentrated_diversify_ending)}, after capital gains tax.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {tab === 'estate' ? (
+            <div className="estate">
+              <h2>Where the money goes</h2>
+              <p className="lede">
+                Projected at the second death, after the federal exemption, portability, and
+                any state estate tax. Heirs also face income tax on inherited traditional
+                retirement accounts under the 10-year rule.
+              </p>
+              <div className="estate-bars">
+                <div>
+                  <span>Heirs</span>
+                  <i style={{ width: `${(result.estate.heirsNet / estateTotal) * 100}%` }} />
+                  <strong>{formatMoney(result.estate.heirsNet)}</strong>
+                </div>
+                <div>
+                  <span>Charity</span>
+                  <i
+                    className="estate-bars__charity"
+                    style={{ width: `${(result.estate.charity / estateTotal) * 100}%` }}
+                  />
+                  <strong>{formatMoney(result.estate.charity)}</strong>
+                </div>
+                <div>
+                  <span>Taxes</span>
+                  <i
+                    className="estate-bars__tax"
+                    style={{ width: `${(result.estate.totalTax / estateTotal) * 100}%` }}
+                  />
+                  <strong>{formatMoney(result.estate.totalTax)}</strong>
+                </div>
+              </div>
+              <div className="metric-grid">
+                <div>
+                  <p className="eyebrow">Taxable estate</p>
+                  <p>{formatMoney(result.estate.taxableEstate)}</p>
+                </div>
+                <div>
+                  <p className="eyebrow">Federal exemption used</p>
+                  <p>{formatMoney(result.estate.federalExemption)}</p>
+                </div>
+                <div>
+                  <p className="eyebrow">Federal estate tax</p>
+                  <p>{formatMoney(result.estate.federalTax)}</p>
+                </div>
+                <div>
+                  <p className="eyebrow">State estate tax</p>
+                  <p>
+                    {formatMoney(result.estate.stateTax)}
+                    {result.estate.nyCliffApplied ? ' · New York cliff' : ''}
+                  </p>
+                </div>
+                <div>
+                  <p className="eyebrow">Outside the estate</p>
+                  <p>{formatMoney(result.estate.outsideEstate)}</p>
+                </div>
               </div>
             </div>
           ) : null}
@@ -352,8 +516,8 @@ export function PlanWorkspace({
                       <td>{scenario.name}</td>
                       <td>{row ? `${Math.round(row.success_rate * 100)}%` : '…'}</td>
                       <td>
-                        {row && baseComparison
-                          ? `${row.success_rate - baseComparison.success_rate >= 0 ? '+' : ''}${Math.round((row.success_rate - baseComparison.success_rate) * 100)} pts`
+                        {row && baseResult
+                          ? `${row.success_rate - baseResult.success_rate >= 0 ? '+' : ''}${Math.round((row.success_rate - baseResult.success_rate) * 100)} pts`
                           : '…'}
                       </td>
                       <td>
@@ -373,22 +537,22 @@ export function PlanWorkspace({
             </div>
           ) : null}
 
-          {tab === 'behavior' ? (
+          {tab === 'stress' ? (
             <div className="behavior">
-              <div className="workspace__tabs">
-                {BEHAVIORAL_SCENARIO_IDS.map((id) => (
+              <div className="workspace__tabs workspace__tabs--wrap">
+                {STRESS_SCENARIO_IDS.map((id) => (
                   <button
                     key={id}
                     type="button"
-                    className={`tab${behaviorId === id ? ' is-active' : ''}`}
-                    onClick={() => setBehaviorId(id)}
+                    className={`tab${stressId === id ? ' is-active' : ''}`}
+                    onClick={() => setStressId(id)}
                   >
                     {findScenario(plan, id).name}
                   </button>
                 ))}
               </div>
-              <h2>{behaviorScenario.name}</h2>
-              {behaviorResult && baseResult ? (
+              <h2>{stressScenario.name}</h2>
+              {stressResult && baseResult ? (
                 <>
                   <div className="compare-grid">
                     <div>
@@ -398,14 +562,14 @@ export function PlanWorkspace({
                     <div>
                       <p className="eyebrow">This case</p>
                       <p className="compare-range">
-                        {Math.round(behaviorResult.success_rate * 100)}%
+                        {Math.round(stressResult.success_rate * 100)}%
                       </p>
                     </div>
                     <div>
                       <p className="eyebrow">Supported spending</p>
                       <p className="compare-range">
                         {formatMoney(baseResult.supported_annual_spending)} →{' '}
-                        {formatMoney(behaviorResult.supported_annual_spending)}
+                        {formatMoney(stressResult.supported_annual_spending)}
                       </p>
                     </div>
                   </div>
@@ -414,13 +578,13 @@ export function PlanWorkspace({
                     trajectory={baseResult.trajectory}
                     retirementAge={baseResult.retirement_age}
                     overlay={{
-                      label: behaviorScenario.name,
-                      bands: behaviorResult.confidence_band,
+                      label: stressScenario.name,
+                      bands: stressResult.confidence_band,
                     }}
                     compact
                   />
                   <p className="assumption-note">
-                    {behaviorResult.behavioral_delta?.summary ??
+                    {stressResult.behavioral_delta?.summary ??
                       'The stressed median is overlaid on the base range.'}
                   </p>
                 </>
@@ -434,7 +598,7 @@ export function PlanWorkspace({
             <p className="rail-note">
               Real return {formatPercent(plan.assumptions.real_return)} · Inflation{' '}
               {formatPercent(plan.assumptions.inflation)} · Plan through age{' '}
-              {result.planning_horizon_age}
+              {result.planning_horizon_age} · Net worth {formatMoney(result.net_worth.netWorth)}
             </p>
           ) : null}
         </section>

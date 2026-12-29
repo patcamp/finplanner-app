@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { createBlankPlan, createSamplePlan } from '../data/defaults'
+import { createBlankPlan, createHnwSamplePlan, createSamplePlan } from '../data/defaults'
 import {
   duplicateClient,
   exportClientBook,
@@ -42,7 +42,7 @@ export function useClientBook() {
     const plan = createBlankPlan()
     const id = plan.household.id
     setBook((current) => ({
-      version: 2,
+      version: 3,
       clients: [...current.clients, { id, plan }],
       activeClientId: id,
     }))
@@ -67,7 +67,7 @@ export function useClientBook() {
       if (clients.length === 0) {
         const plan = createSamplePlan()
         return {
-          version: 2,
+          version: 3,
           clients: [{ id: plan.household.id, plan }],
           activeClientId: plan.household.id,
         }
@@ -88,7 +88,22 @@ export function useClientBook() {
         (client) => client.plan.household.primary_client_name !== 'Jordan Hale',
       )
       return {
-        version: 2,
+        version: 3,
+        clients: [{ id: plan.household.id, plan }, ...withoutSample],
+        activeClientId: plan.household.id,
+      }
+    })
+    return plan.household.id
+  }
+
+  const restoreHnwSample = () => {
+    const plan = createHnwSamplePlan()
+    setBook((current) => {
+      const withoutSample = current.clients.filter(
+        (client) => client.plan.household.id !== plan.household.id,
+      )
+      return {
+        version: 3,
         clients: [{ id: plan.household.id, plan }, ...withoutSample],
         activeClientId: plan.household.id,
       }
@@ -118,6 +133,7 @@ export function useClientBook() {
     duplicate,
     remove,
     restoreSample,
+    restoreHnwSample,
     exportJson,
     importJson,
   }

@@ -1,26 +1,68 @@
-import type { Assumptions, Goal, Member, Plan } from '../types/plan'
+import { DEFAULT_ALLOCATION } from './allocation'
 import { DEFAULT_SCENARIOS } from './scenarios'
+import {
+  DEFAULT_CHARITABLE,
+  DEFAULT_ESTATE,
+  DEFAULT_ROTH,
+  DEFAULT_STRESS,
+  DEFAULT_TAX,
+  DEFAULT_WITHDRAWALS,
+} from '../engine/migrate'
+import { bucketsFromAccounts, investableValue } from '../engine/balanceSheet'
+import type { Assumptions, Goal, Member, Plan } from '../types/plan'
 
 export const REAL_RETURN_EXPLANATION =
-  'The 6.5% real return is an illustrative planning assumption for a balanced portfolio after inflation. It is not a forecast or a promised result. Year-to-year returns will vary, which is why the plan is shown as a range.'
+  'The real return is an illustrative planning assumption after inflation and advisory fees. It is not a forecast or a promised result. Year-to-year returns will vary, which is why the plan is shown as a range.'
 
 export const ILLUSTRATIVE_ASSUMPTIONS_NOTE =
-  'These figures are illustrative planning assumptions for conversation. They are not a forecast, a guarantee, or tax advice. Results are before tax and in today\'s dollars.'
+  'These figures are illustrative planning assumptions for conversation. They are not a forecast, a guarantee, or tax or legal advice. Values are in today\'s dollars. Spending is shown after tax unless the household is set to a before-tax view.'
 
 export const FIRM_DEFAULT_ASSUMPTIONS: Assumptions = {
-  real_return: 0.065,
+  real_return: 0.055,
   volatility: 0.12,
   inflation: 0.025,
   longevity_default: 95,
   sequence_stress_enabled: false,
-  notes: 'Illustrative planning assumptions for a balanced portfolio.',
+  notes: 'Illustrative planning assumptions for a balanced portfolio, after an advisory fee.',
   firm_default_flag: true,
 }
 
 export const TARGET_FUNDED_SHARE = 0.9
-export const SUPPORTED_SPENDING_BOUND = 5_000_000
+export const SUPPORTED_SPENDING_BOUND = 20_000_000
+
+function scenarioCopy() {
+  return DEFAULT_SCENARIOS.map((scenario) => ({
+    ...scenario,
+    overrides: { ...scenario.overrides },
+  }))
+}
 
 export function createSamplePlan(now = '2026-12-20T00:00:00.000Z'): Plan {
+  const accounts = [
+    {
+      id: 'acct-hale-taxable',
+      name: 'Joint brokerage',
+      type: 'taxable' as const,
+      owner: 'joint' as const,
+      current_value: 420000,
+      cost_basis: 294000,
+    },
+    {
+      id: 'acct-hale-401k',
+      name: '401(k) and IRA',
+      type: 'traditional' as const,
+      owner: 'primary' as const,
+      current_value: 1280000,
+    },
+    {
+      id: 'acct-hale-roth',
+      name: 'Roth accounts',
+      type: 'roth' as const,
+      owner: 'joint' as const,
+      current_value: 190000,
+    },
+  ]
+
   return {
     id: 'plan-hale',
     household: {
@@ -34,6 +76,7 @@ export function createSamplePlan(now = '2026-12-20T00:00:00.000Z'): Plan {
           current_age: 58,
           retirement_age: 65,
           longevity_age: 95,
+          birth_year: 1968,
           role: 'primary',
         },
         {
@@ -41,6 +84,7 @@ export function createSamplePlan(now = '2026-12-20T00:00:00.000Z'): Plan {
           current_age: 56,
           retirement_age: 64,
           longevity_age: 95,
+          birth_year: 1970,
           role: 'partner',
         },
       ],
@@ -120,17 +164,351 @@ export function createSamplePlan(now = '2026-12-20T00:00:00.000Z'): Plan {
       retirement_baseline: 140000,
       survivor_spending_percent: 0.78,
     },
-    asset_buckets: [
-      { type: 'taxable', current_value: 280000, notes: 'Joint brokerage' },
-      { type: 'tax_deferred', current_value: 1080000, notes: '401(k) and IRA' },
-      { type: 'tax_free', current_value: 190000, notes: 'Roth accounts' },
+    accounts,
+    asset_buckets: bucketsFromAccounts(accounts),
+    real_estate: [
+      {
+        id: 're-hale-home',
+        name: 'Family home',
+        kind: 'primary_residence',
+        owner: 'joint',
+        market_value: 620000,
+        cost_basis: 340000,
+        annual_net_income: 0,
+        appreciation_rate: 0.01,
+        in_estate: true,
+      },
+    ],
+    businesses: [],
+    concentrated_positions: [],
+    alternatives: [],
+    insurance: [
+      {
+        id: 'ins-hale-term',
+        name: 'Term life on Jordan',
+        insured: 'primary',
+        owner: 'joint',
+        death_benefit: 500000,
+        cash_value: 0,
+        annual_premium: 1800,
+      },
+    ],
+    liabilities: [
+      {
+        id: 'liab-hale-mortgage',
+        type: 'mortgage',
+        name: 'Home mortgage',
+        balance: 210000,
+        rate: 0.0375,
+        annual_payment: 16800,
+        payoff_age: 72,
+      },
     ],
     annual_savings: 26000,
     assumptions: { ...FIRM_DEFAULT_ASSUMPTIONS },
-    scenarios: DEFAULT_SCENARIOS.map((scenario) => ({
-      ...scenario,
-      overrides: { ...scenario.overrides },
-    })),
+    tax: { ...DEFAULT_TAX, filing_status: 'married_joint' },
+    withdrawals: { ...DEFAULT_WITHDRAWALS },
+    roth_conversion: { ...DEFAULT_ROTH, start_age: 65, end_age: 74 },
+    estate: { ...DEFAULT_ESTATE, gift_recipients: 2 },
+    charitable: { ...DEFAULT_CHARITABLE },
+    allocation: {
+      ...DEFAULT_ALLOCATION,
+      advisory_fee_tiers: DEFAULT_ALLOCATION.advisory_fee_tiers.map((tier) => ({ ...tier })),
+    },
+    stress: { ...DEFAULT_STRESS },
+    scenarios: scenarioCopy(),
+    created_at: now,
+    updated_at: now,
+  }
+}
+
+export function createHnwSamplePlan(now = '2026-12-20T00:00:00.000Z'): Plan {
+  const accounts = [
+    {
+      id: 'acct-voss-cash',
+      name: 'Operating cash',
+      type: 'cash' as const,
+      owner: 'joint' as const,
+      current_value: 450000,
+    },
+    {
+      id: 'acct-voss-taxable',
+      name: 'Revocable trust brokerage',
+      type: 'taxable' as const,
+      owner: 'trust' as const,
+      current_value: 6200000,
+      cost_basis: 3100000,
+      notes: 'Held in the Voss revocable trust',
+    },
+    {
+      id: 'acct-voss-ira-david',
+      name: 'David traditional IRA',
+      type: 'traditional' as const,
+      owner: 'primary' as const,
+      current_value: 2800000,
+    },
+    {
+      id: 'acct-voss-ira-elena',
+      name: 'Elena traditional IRA',
+      type: 'traditional' as const,
+      owner: 'spouse' as const,
+      current_value: 900000,
+    },
+    {
+      id: 'acct-voss-roth',
+      name: 'Roth IRAs',
+      type: 'roth' as const,
+      owner: 'joint' as const,
+      current_value: 750000,
+    },
+    {
+      id: 'acct-voss-529',
+      name: 'Grandchildren 529',
+      type: '529' as const,
+      owner: 'joint' as const,
+      current_value: 180000,
+    },
+  ]
+
+  return {
+    id: 'plan-voss',
+    household: {
+      id: 'hh-voss',
+      primary_client_name: 'David Voss',
+      partner_name: 'Elena Voss',
+      meeting_date: '2026-12-20',
+      members: [
+        {
+          name: 'David Voss',
+          current_age: 64,
+          retirement_age: 66,
+          longevity_age: 94,
+          birth_year: 1962,
+          role: 'primary',
+        },
+        {
+          name: 'Elena Voss',
+          current_age: 62,
+          retirement_age: 64,
+          longevity_age: 96,
+          birth_year: 1964,
+          role: 'partner',
+        },
+        {
+          name: 'Maya Voss',
+          current_age: 34,
+          role: 'dependent',
+        },
+        {
+          name: 'Jonah Voss',
+          current_age: 31,
+          role: 'dependent',
+        },
+      ],
+    },
+    goals: [
+      {
+        id: 'goal-voss-retirement',
+        type: 'retirement_spending',
+        name: 'Keep the New York life we have built',
+        priority: 'need',
+        annual_amount: 480000,
+        start_age: 66,
+        notes: 'After-tax household spending in today\'s dollars',
+      },
+      {
+        id: 'goal-voss-family',
+        type: 'custom',
+        name: 'Help Maya and Jonah with a first home',
+        priority: 'want',
+        annual_amount: 250000,
+        start_age: 66,
+        end_age: 67,
+      },
+      {
+        id: 'goal-voss-legacy',
+        type: 'legacy',
+        name: 'Leave a durable inheritance for the children',
+        priority: 'wish',
+        annual_amount: 2000000,
+        end_age: 98,
+      },
+    ],
+    income_streams: [
+      {
+        id: 'income-voss-salary',
+        type: 'salary',
+        owner: 'primary',
+        annual_amount: 420000,
+        start_age: 64,
+        end_age: 65,
+        inflation_adjusted: true,
+      },
+      {
+        id: 'income-voss-ss-david',
+        type: 'social_security',
+        owner: 'primary',
+        annual_amount: 45600,
+        start_age: 70,
+        inflation_adjusted: true,
+      },
+      {
+        id: 'income-voss-ss-elena',
+        type: 'social_security',
+        owner: 'partner',
+        annual_amount: 38400,
+        start_age: 67,
+        inflation_adjusted: true,
+      },
+    ],
+    spending: {
+      baseline_annual: 510000,
+      retirement_baseline: 480000,
+      survivor_spending_percent: 0.72,
+    },
+    accounts,
+    asset_buckets: bucketsFromAccounts(accounts),
+    real_estate: [
+      {
+        id: 're-voss-home',
+        name: 'Upper East Side residence',
+        kind: 'primary_residence',
+        owner: 'joint',
+        market_value: 6800000,
+        cost_basis: 3200000,
+        annual_net_income: 0,
+        appreciation_rate: 0.015,
+        in_estate: true,
+      },
+      {
+        id: 're-voss-rental',
+        name: 'Brooklyn rental',
+        kind: 'rental',
+        owner: 'joint',
+        market_value: 2400000,
+        cost_basis: 1100000,
+        annual_net_income: 78000,
+        appreciation_rate: 0.02,
+        in_estate: true,
+      },
+    ],
+    businesses: [
+      {
+        id: 'biz-voss',
+        name: 'Remaining interest in Voss Analytics',
+        owner: 'primary',
+        market_value: 3500000,
+        cost_basis: 400000,
+        annual_income: 180000,
+        in_estate: true,
+      },
+    ],
+    concentrated_positions: [
+      {
+        id: 'stock-voss',
+        name: 'Voss Analytics founder shares',
+        owner: 'primary',
+        market_value: 4200000,
+        cost_basis: 180000,
+        diversify_years: 6,
+        diversify_start_age: 64,
+        in_estate: true,
+      },
+    ],
+    alternatives: [
+      {
+        id: 'alt-voss-pe',
+        name: 'Private equity partnership',
+        owner: 'trust',
+        nav: 1400000,
+        unfunded_commitment: 400000,
+        annual_capital_call: 100000,
+        call_years_remaining: 4,
+        annual_distribution: 90000,
+        distribution_start_age: 68,
+        in_estate: true,
+      },
+    ],
+    insurance: [
+      {
+        id: 'ins-voss-ilit',
+        name: 'Survivorship policy in the ILIT',
+        insured: 'primary',
+        owner: 'ilit',
+        death_benefit: 8000000,
+        cash_value: 0,
+        annual_premium: 62000,
+        notes: 'Owned by the irrevocable life insurance trust',
+      },
+    ],
+    liabilities: [
+      {
+        id: 'liab-voss-mortgage',
+        type: 'mortgage',
+        name: 'Residence mortgage',
+        balance: 1800000,
+        rate: 0.041,
+        annual_payment: 108000,
+        payoff_age: 78,
+      },
+      {
+        id: 'liab-voss-sbloc',
+        type: 'sbloc',
+        name: 'Securities-backed line',
+        balance: 450000,
+        rate: 0.062,
+        annual_payment: 27900,
+      },
+    ],
+    annual_savings: 80000,
+    assumptions: {
+      ...FIRM_DEFAULT_ASSUMPTIONS,
+      real_return: 0.055,
+      volatility: 0.13,
+    },
+    tax: {
+      ...DEFAULT_TAX,
+      filing_status: 'married_joint',
+      state_preset: 'ny_nyc',
+      state_ordinary_rate: 0.109,
+      state_ltcg_rate: 0.109,
+      display_basis: 'after_tax',
+    },
+    withdrawals: { ...DEFAULT_WITHDRAWALS, strategy: 'bracket_fill', bracket_fill_rate: 0.24 },
+    roth_conversion: {
+      enabled: true,
+      start_age: 66,
+      end_age: 74,
+      target_bracket: 0.24,
+    },
+    estate: {
+      ...DEFAULT_ESTATE,
+      state_estate_tax: 'ny',
+      annual_exclusion_gifts: 76000,
+      gift_recipients: 2,
+      charity_percent: 0.08,
+      heir_ordinary_rate: 0.32,
+    },
+    charitable: {
+      daf_annual: 40000,
+      daf_appreciated_stock: true,
+      qcd_annual: 50000,
+      crt_enabled: false,
+      crt_funding: 1000000,
+      crt_payout_rate: 0.05,
+      crt_term_years: 20,
+    },
+    allocation: {
+      risk_model: 'balanced',
+      advisory_fee_tiers: DEFAULT_ALLOCATION.advisory_fee_tiers.map((tier) => ({ ...tier })),
+    },
+    stress: {
+      ltc_annual_cost: 180000,
+      ltc_duration_years: 4,
+      ltc_start_age: 86,
+      early_death_age: 72,
+    },
+    scenarios: scenarioCopy(),
     created_at: now,
     updated_at: now,
   }
@@ -138,6 +516,30 @@ export function createSamplePlan(now = '2026-12-20T00:00:00.000Z'): Plan {
 
 export function createBlankPlan(now = new Date().toISOString()): Plan {
   const sample = createSamplePlan(now)
+  const accounts = [
+    {
+      id: 'acct-blank-taxable',
+      name: 'Taxable brokerage',
+      type: 'taxable' as const,
+      owner: 'joint' as const,
+      current_value: 150000,
+      cost_basis: 120000,
+    },
+    {
+      id: 'acct-blank-traditional',
+      name: 'Traditional IRA or 401(k)',
+      type: 'traditional' as const,
+      owner: 'primary' as const,
+      current_value: 650000,
+    },
+    {
+      id: 'acct-blank-roth',
+      name: 'Roth',
+      type: 'roth' as const,
+      owner: 'primary' as const,
+      current_value: 80000,
+    },
+  ]
   return {
     ...sample,
     id: `plan-${Date.now()}`,
@@ -171,17 +573,18 @@ export function createBlankPlan(now = new Date().toISOString()): Plan {
       retirement_baseline: 100000,
       survivor_spending_percent: 0.8,
     },
-    asset_buckets: [
-      { type: 'taxable', current_value: 150000 },
-      { type: 'tax_deferred', current_value: 650000 },
-      { type: 'tax_free', current_value: 80000 },
-    ],
+    accounts,
+    asset_buckets: bucketsFromAccounts(accounts),
+    real_estate: [],
+    insurance: [],
+    liabilities: [],
     annual_savings: 24000,
+    tax: { ...DEFAULT_TAX, filing_status: 'single' },
   }
 }
 
 export function portfolioValue(plan: Plan): number {
-  return plan.asset_buckets.reduce((sum, bucket) => sum + bucket.current_value, 0)
+  return investableValue(plan)
 }
 
 export function primaryMember(plan: Plan) {
@@ -313,4 +716,11 @@ export function householdLabel(plan: Plan): string {
 
 export function retirementGoal(plan: Plan): Goal | undefined {
   return plan.goals.find((goal) => goal.type === 'retirement_spending')
+}
+
+export function meetingYear(plan: Plan): number {
+  const raw = plan.household.meeting_date
+  if (!raw) return 2026
+  const year = Number(raw.slice(0, 4))
+  return Number.isFinite(year) ? year : 2026
 }

@@ -32,7 +32,7 @@ describe('scenarios', () => {
     const base = simulateScenario(plan, findScenario(plan, 'scenario-base'), FAST)
     const spendMore = simulateScenario(plan, findScenario(plan, 'scenario-spend-more'), FAST)
 
-    expect(spendMore.median_ending_value).toBeLessThan(base.median_ending_value)
+    expect(spendMore.deterministic_ending_value).toBeLessThan(base.deterministic_ending_value)
     expect(spendMore.behavioral_delta).toBeNull()
   })
 
@@ -49,7 +49,7 @@ describe('scenarios', () => {
     expect(result.behavioral_delta?.scenario_success_rate).toBeLessThanOrEqual(
       result.behavioral_delta?.base_success_rate ?? 1,
     )
-    expect(result.trajectory[0]?.portfolio_value).toBe(1_550_000)
+    expect(result.trajectory[0]?.portfolio_value).toBe(1_890_000)
   })
 
   it('models a retirement downturn as a separate behavioral case', () => {
@@ -58,7 +58,7 @@ describe('scenarios', () => {
     expect(applied.assumptions.behavioral_case).toBe('retirement_downturn')
     const result = simulateScenario(plan, findScenario(plan, 'scenario-downturn'), FAST)
     const base = simulatePlan(plan, FAST)
-    expect(result.median_ending_value).toBeLessThan(base.median_ending_value)
+    expect(result.deterministic_ending_value).toBeLessThan(base.deterministic_ending_value)
   })
 
   it('rescales Social Security when claiming age changes', () => {
@@ -77,7 +77,8 @@ describe('scenarios', () => {
 describe('multi-goal and buckets', () => {
   it('sums asset buckets for the opening portfolio', () => {
     const plan = createSamplePlan()
-    expect(sumBuckets(plan.asset_buckets)).toBe(1_550_000)
+    expect(sumBuckets(plan.asset_buckets)).toBe(1_890_000)
+    expect(plan.accounts.reduce((sum, account) => sum + account.current_value, 0)).toBe(1_890_000)
     expect(
       simulatePlan(plan, {
         trials: 20,
@@ -85,7 +86,7 @@ describe('multi-goal and buckets', () => {
         includeDrivers: false,
         includeSupportedSpending: false,
       }).trajectory[0]?.portfolio_value,
-    ).toBe(1_550_000)
+    ).toBe(1_890_000)
   })
 
   it('withdraws an added college goal during its active years', () => {

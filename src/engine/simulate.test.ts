@@ -26,10 +26,10 @@ describe('simulatePlan', () => {
     expect(result.key_drivers.length).toBeGreaterThanOrEqual(4)
     expect(result.trajectory).toHaveLength(horizonAge - currentAge + 1)
     expect(result.confidence_band).toHaveLength(horizonAge - currentAge + 1)
-    expect(result.trajectory[0]?.portfolio_value).toBe(1_550_000)
+    expect(result.trajectory[0]?.portfolio_value).toBe(1_890_000)
     expect(result.behavioral_delta).toBeNull()
     expect(result.primary_outcome.length).toBeGreaterThan(0)
-    expect(result.tax_basis).toBe('before_tax')
+    expect(result.tax_basis).toBe('after_tax')
     expect(result.supported_annual_spending).toBeGreaterThan(0)
     expect(result.cash_flow.length).toBe(horizonAge - currentAge + 1)
     expect(result.primary_outcome.toLowerCase()).toContain('funded')
@@ -46,7 +46,20 @@ describe('simulatePlan', () => {
 
   it('never records a negative portfolio value', () => {
     const plan = createSamplePlan()
+    plan.accounts = [
+      {
+        id: 'acct-small',
+        name: 'Taxable',
+        type: 'taxable',
+        owner: 'joint',
+        current_value: 50_000,
+        cost_basis: 40_000,
+      },
+    ]
     plan.asset_buckets = [{ type: 'taxable', current_value: 50_000 }]
+    plan.real_estate = []
+    plan.insurance = []
+    plan.liabilities = []
     plan.goals[0].annual_amount = 200_000
     const result = simulatePlan(plan, {
       trials: 40,
@@ -109,10 +122,29 @@ describe('simulatePlan', () => {
 describe('Monte Carlo supported spending', () => {
   it('is not capped at $400,000 when the portfolio can support more', () => {
     const plan = createSamplePlan()
-    plan.asset_buckets = [
-      { type: 'taxable', current_value: 4_000_000 },
-      { type: 'tax_deferred', current_value: 10_000_000 },
-      { type: 'tax_free', current_value: 2_000_000 },
+    plan.accounts = [
+      {
+        id: 'a1',
+        name: 'Taxable',
+        type: 'taxable',
+        owner: 'joint',
+        current_value: 4_000_000,
+        cost_basis: 2_000_000,
+      },
+      {
+        id: 'a2',
+        name: 'IRA',
+        type: 'traditional',
+        owner: 'primary',
+        current_value: 10_000_000,
+      },
+      {
+        id: 'a3',
+        name: 'Roth',
+        type: 'roth',
+        owner: 'joint',
+        current_value: 2_000_000,
+      },
     ]
     plan.goals = plan.goals.filter((goal) => goal.type === 'retirement_spending')
     const supported = monteCarloSupportedSpending(plan, { trials: 200, seed: 21 })

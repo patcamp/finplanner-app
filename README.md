@@ -23,7 +23,7 @@ npm run preview
 ## What the app includes
 
 - Client list with create, open, duplicate, delete, and JSON import/export
-- Household setup for people, tax buckets, income streams, and survivor spending
+- Household setup for people, a full balance sheet, income streams, taxes, and survivor spending
 - Goals in the client’s own words, with Need / Want / Wish priority and a timeline
 - Plan workspace with typed inputs, a goals-first headline, and Projection, Cash flow, Scenarios, and Behavior tabs
 - Present mode for a 16:9 client conversation
@@ -32,9 +32,9 @@ npm run preview
 ## Modeling choices
 
 - Portfolio values are shown in today’s dollars.
-- Results are **before tax**. Account buckets are summed for the projection.
+- Results default to **after tax**. Accounts keep their tax character, cost basis, and owner.
 - Each trial draws an annual real return from a normal distribution around the illustrative real return.
-- The 6.5% real return is an illustrative planning assumption, not a forecast.
+- Return assumptions come from the household risk model and are illustrative, not a forecast.
 - Supported spending is the highest retirement spending that keeps the plan funded in about 90% of 1,000 seeded paths. It is not capped at $400,000.
 - Salary is shown in the cash-flow view. Portfolio savings are the annual savings amount.
 - Social Security, pensions, and other income offset withdrawals after they start and stop at an optional end age or the owner’s longevity.

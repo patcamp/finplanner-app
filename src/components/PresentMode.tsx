@@ -1,21 +1,15 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import {
   REAL_RETURN_EXPLANATION,
   householdLabel,
   retirementGoal,
-  retirementSpending,
 } from '../data/defaults'
-import { BEHAVIORAL_SCENARIO_IDS, COMPARISON_SCENARIO_IDS } from '../data/scenarios'
-import { findScenario } from '../engine/scenarios'
-import { supportedSpendingLabel } from '../lib/copy'
 import { formatMeetingDate } from '../lib/dates'
 import { formatMoney, formatPercent } from '../lib/format'
-import { setAssumption, setRetirementSpending } from '../state/planUpdates'
+import { supportedSpendingLabel } from '../lib/copy'
 import type { Plan } from '../types/plan'
 import type { ResultSummary } from '../types/result'
 import { FanChart } from './FanChart'
-import { NumberField } from './NumberField'
-import { useSimulation } from '../hooks/useSimulation'
 
 interface PresentModeProps {
   plan: Plan
@@ -24,35 +18,26 @@ interface PresentModeProps {
   onExit: () => void
 }
 
-const STEPS = [
-  'scenario-base',
-  ...COMPARISON_SCENARIO_IDS,
-  ...BEHAVIORAL_SCENARIO_IDS,
+const SLIDES = [
+  'Goals and funded status',
+  'Net worth',
+  'Tax and cash flow',
+  'Withdrawal and Roth comparison',
+  'Where the money goes',
+  'Stress tests',
 ] as const
 
-const PRESENT_OPTIONS = { includeDrivers: false } as const
-
-export function PresentMode({ plan, baseResult, onPlanChange, onExit }: PresentModeProps) {
+export function PresentMode({ plan, baseResult, onExit }: PresentModeProps) {
   const [stepIndex, setStepIndex] = useState(0)
-  const scenario = findScenario(plan, STEPS[stepIndex] ?? 'scenario-base')
-  const { result } = useSimulation(
-    plan,
-    scenario.type === 'base' ? undefined : scenario,
-    PRESENT_OPTIONS,
-  )
+  const shown = baseResult
   const goal = retirementGoal(plan)
-  const shown = result ?? baseResult
-  const comparison = useMemo(() => {
-    if (!shown || !baseResult || scenario.type === 'base') return null
-    return {
-      funded: shown.success_rate - baseResult.success_rate,
-      spending: shown.supported_annual_spending - baseResult.supported_annual_spending,
-    }
-  }, [shown, baseResult, scenario.type])
 
   if (!shown) {
     return <div className="present present--loading">Preparing the conversation…</div>
   }
+
+  const estateTotal = Math.max(1, shown.estate.heirsNet + shown.estate.charity + shown.estate.totalTax)
+  const retirementRows = shown.cash_flow.filter((row) => row.age >= shown.retirement_age).slice(0, 6)
 
   return (
     <div className="present">
@@ -74,7 +59,7 @@ export function PresentMode({ plan, baseResult, onPlanChange, onExit }: PresentM
             <button
               type="button"
               className="ghost-button"
-              onClick={() => setStepIndex((index) => Math.min(STEPS.length - 1, index + 1))}
+              onClick={() => setStepIndex((index) => Math.min(SLIDES.length - 1, index + 1))}
             >
               Next
             </button>
@@ -86,34 +71,168 @@ export function PresentMode({ plan, baseResult, onPlanChange, onExit }: PresentM
 
         <div className="present__grid">
           <div>
-            <p className="eyebrow">{scenario.name} · Before tax</p>
-            <h1>{goal?.name ?? 'Retirement lifestyle'}</h1>
-            <h2 className="headline">{shown.primary_outcome}</h2>
-            <p className="metric">
-              {supportedSpendingLabel(
-                shown.supported_annual_spending,
-                shown.supported_spending_above_bound,
-                shown.supported_spending_bound,
-              )}
-              <span> / year supported</span>
+            <p className="eyebrow">
+              {SLIDES[stepIndex]} · {plan.tax.display_basis === 'before_tax' ? 'Before tax' : 'After tax'}
             </p>
-            <p className="support-copy">
-              Goal {formatMoney(shown.goal_annual_spending)} a year.
-              {comparison
-                ? ` Versus base: funded share ${comparison.funded >= 0 ? '+' : ''}${Math.round(comparison.funded * 100)} pts, supported spending ${comparison.spending >= 0 ? '+' : ''}${formatMoney(comparison.spending)}.`
-                : ''}
-            </p>
-            <FanChart
-              bands={shown.confidence_band}
-              trajectory={shown.trajectory}
-              retirementAge={shown.retirement_age}
-              overlay={
-                scenario.type === 'behavioral' && baseResult
-                  ? { label: 'Base median', bands: baseResult.confidence_band }
-                  : null
-              }
-              compact
-            />
+
+            {stepIndex === 0 ? (
+              <>
+                <h1>{goal?.name ?? 'Retirement lifestyle'}</h1>
+                <h2 className="headline">{shown.primary_outcome}</h2>
+                <p className="metric">
+                  {supportedSpendingLabel(
+                    shown.supported_annual_spending,
+                    shown.supported_spending_above_bound,
+                    shown.supported_spending_bound,
+                  )}
+                  <span> / year supported</span>
+                </p>
+                <FanChart
+                  bands={shown.confidence_band}
+                  trajectory={shown.trajectory}
+                  retirementAge={shown.retirement_age}
+                  compact
+                />
+              </>
+            ) : null}
+
+            {stepIndex === 1 ? (
+              <>
+                <h1>What the household owns</h1>
+                <div className="metric-grid">
+                  <div>
+                    <p className="eyebrow">Net worth</p>
+                    <p className="metric">{formatMoney(shown.net_worth.netWorth)}</p>
+                  </div>
+                  <div>
+                    <p className="eyebrow">Liquid</p>
+                    <p className="metric metric--secondary">{formatMoney(shown.net_worth.liquid)}</p>
+                  </div>
+                  <div>
+                    <p className="eyebrow">Illiquid</p>
+                    <p className="metric metric--secondary">{formatMoney(shown.net_worth.illiquid)}</p>
+                  </div>
+                  <div>
+                    <p className="eyebrow">Outside the estate</p>
+                    <p className="metric metric--secondary">
+                      {formatMoney(shown.net_worth.outsideEstate)}
+                    </p>
+                  </div>
+                </div>
+                <p className="support-copy">
+                  Liquid assets can fund spending. Real estate, a business, and private funds
+                  stay on the balance sheet and in the estate picture.
+                </p>
+              </>
+            ) : null}
+
+            {stepIndex === 2 ? (
+              <>
+                <h1>Cash flow and taxes</h1>
+                <table className="data-table data-table--dense">
+                  <thead>
+                    <tr>
+                      <th>Age</th>
+                      <th>Income</th>
+                      <th>Spending</th>
+                      <th>Tax</th>
+                      <th>Withdrawal</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {retirementRows.map((row) => (
+                      <tr key={row.age}>
+                        <td>{row.age}</td>
+                        <td>{formatMoney(row.total_income)}</td>
+                        <td>{formatMoney(row.living_spending)}</td>
+                        <td>{formatMoney(row.total_tax)}</td>
+                        <td>{formatMoney(row.portfolio_withdrawal)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="support-copy">
+                  Lifetime taxes on the straight-line path are about {formatMoney(shown.lifetime_taxes)}.
+                </p>
+              </>
+            ) : null}
+
+            {stepIndex === 3 ? (
+              <>
+                <h1>How withdrawals and conversions change the result</h1>
+                <table className="data-table data-table--dense">
+                  <thead>
+                    <tr>
+                      <th>Approach</th>
+                      <th>Lifetime taxes</th>
+                      <th>Funded</th>
+                      <th>To heirs</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...shown.withdrawal_comparison, ...shown.roth_comparison].map((row) => (
+                      <tr key={row.id}>
+                        <td>{row.name}</td>
+                        <td>{formatMoney(row.lifetime_taxes)}</td>
+                        <td>{Math.round(row.funded_share * 100)}%</td>
+                        <td>{formatMoney(row.after_tax_estate_to_heirs)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            ) : null}
+
+            {stepIndex === 4 ? (
+              <>
+                <h1>Where the money goes</h1>
+                <div className="estate-bars">
+                  <div>
+                    <span>Heirs</span>
+                    <i style={{ width: `${(shown.estate.heirsNet / estateTotal) * 100}%` }} />
+                    <strong>{formatMoney(shown.estate.heirsNet)}</strong>
+                  </div>
+                  <div>
+                    <span>Charity</span>
+                    <i
+                      className="estate-bars__charity"
+                      style={{ width: `${(shown.estate.charity / estateTotal) * 100}%` }}
+                    />
+                    <strong>{formatMoney(shown.estate.charity)}</strong>
+                  </div>
+                  <div>
+                    <span>Taxes</span>
+                    <i
+                      className="estate-bars__tax"
+                      style={{ width: `${(shown.estate.totalTax / estateTotal) * 100}%` }}
+                    />
+                    <strong>{formatMoney(shown.estate.totalTax)}</strong>
+                  </div>
+                </div>
+                <p className="support-copy">
+                  Federal estate tax {formatMoney(shown.estate.federalTax)}. State estate tax{' '}
+                  {formatMoney(shown.estate.stateTax)}
+                  {shown.estate.nyCliffApplied ? ', including the New York cliff' : ''}.
+                </p>
+              </>
+            ) : null}
+
+            {stepIndex === 5 ? (
+              <>
+                <h1>What could still go wrong</h1>
+                <p className="support-copy">
+                  The Stress tab on the plan compares a cash move after a drop, a retirement
+                  downturn, a 2008-style crash, 1970s-style inflation, long-term care, an early
+                  death, and a 50% fall in a concentrated stock position.
+                </p>
+                <FanChart
+                  bands={shown.confidence_band}
+                  trajectory={shown.trajectory}
+                  retirementAge={shown.retirement_age}
+                  compact
+                />
+              </>
+            ) : null}
           </div>
           <aside className="present__side">
             <div>
@@ -121,39 +240,16 @@ export function PresentMode({ plan, baseResult, onPlanChange, onExit }: PresentM
               <strong>{formatPercent(plan.assumptions.real_return)}</strong>
             </div>
             <div>
-              <p className="eyebrow">Inflation</p>
-              <strong>{formatPercent(plan.assumptions.inflation)}</strong>
+              <p className="eyebrow">Net worth</p>
+              <strong>{formatMoney(shown.net_worth.netWorth)}</strong>
             </div>
             <div>
               <p className="eyebrow">Plan through</p>
               <strong>Age {shown.planning_horizon_age}</strong>
             </div>
             <p className="assumption-note">{REAL_RETURN_EXPLANATION}</p>
-            <NumberField
-              compact
-              id="present-spending"
-              label="Base plan spending"
-              value={retirementSpending(plan)}
-              min={0}
-              step={1000}
-              sliderMax={300000}
-              prefix="$"
-              onChange={(value) => onPlanChange(setRetirementSpending(plan, value))}
-            />
-            <NumberField
-              compact
-              id="present-return"
-              label="Real return"
-              value={plan.assumptions.real_return}
-              min={0}
-              max={0.1}
-              step={0.001}
-              percent
-              suffix="%"
-              onChange={(value) => onPlanChange(setAssumption(plan, 'real_return', value))}
-            />
             <p className="rail-note">
-              Step {stepIndex + 1} of {STEPS.length}. Figures are today&apos;s dollars, before tax.
+              Slide {stepIndex + 1} of {SLIDES.length}. Illustrative, not tax or legal advice.
             </p>
           </aside>
         </div>
