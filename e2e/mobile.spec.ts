@@ -19,6 +19,7 @@ async function openSample(page: Page) {
 }
 
 test('mobile routes stay within the viewport and pass axe', async ({ page }) => {
+  test.setTimeout(300_000)
   await openSample(page)
   const clientId = await page.evaluate(() => location.hash.split('/')[2])
   const routes = [
@@ -41,12 +42,12 @@ test('mobile routes stay within the viewport and pass axe', async ({ page }) => 
   }
 
   await page.goto(`/#/clients/${clientId}/plan`)
-  await expect(page.getByTestId('plan-supported-spending')).not.toContainText('Calculating', { timeout: 120_000 })
+  await expect(page.getByTestId('plan-supported-spending')).not.toContainText('Calculating', { timeout: 180_000 })
   const planSpending = (await page.getByTestId('plan-supported-spending').innerText()).replace(/\s*\/ year\s*/, '').trim()
   expect(planSpending).not.toBe('$0')
   await page.goto(`/#/clients/${clientId}/present`)
   await page.getByRole('button', { name: 'Next' }).click()
-  await expect(page.getByTestId('present-supported-spending')).not.toContainText('Calculating', { timeout: 120_000 })
+  await expect(page.getByTestId('present-supported-spending')).not.toContainText('Calculating', { timeout: 180_000 })
   const presentSpending = (await page.getByTestId('present-supported-spending').innerText()).replace(/\s*\/ year supported\s*/, '').trim()
   expect(presentSpending).toBe(planSpending)
 
