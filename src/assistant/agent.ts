@@ -18,9 +18,14 @@ async function callModel(
   ownKey: string | null,
 ): Promise<ChatResponse> {
   if (settings.provider === 'practice') return mockChat(request)
+  const { currentAccessToken } = await import('../cloud/client')
+  const token = await currentAccessToken()
   const response = await fetch('/api/chat', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
     body: JSON.stringify({
       endpoint: settings.endpoint,
       apiKey: settings.useOwnKey ? ownKey : undefined,
@@ -121,9 +126,14 @@ export async function runAssistantTurn(options: {
 
 export async function probeConnection(settings: ProviderSettings, ownKey: string | null): Promise<string> {
   if (settings.provider === 'practice') return 'The practice assistant is ready. It does not call an outside model.'
+  const { currentAccessToken } = await import('../cloud/client')
+  const token = await currentAccessToken()
   const response = await fetch('/api/chat', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
     body: JSON.stringify({
       endpoint: settings.endpoint,
       apiKey: settings.useOwnKey ? ownKey : undefined,

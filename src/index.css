@@ -34,6 +34,25 @@
 }
 .memory-list { list-style: none; padding: 0; display: grid; gap: 8px; }
 .memory-list li { display: flex; gap: 8px; }
+.auth-panel {
+  position: fixed;
+  top: 72px;
+  right: 16px;
+  z-index: 30;
+  width: min(360px, calc(100vw - 32px));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 16px;
+  display: grid;
+  gap: 8px;
+}
+.auth-panel input {
+  width: 100%;
+  border: 1px solid var(--line);
+  padding: 8px;
+  font: inherit;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
