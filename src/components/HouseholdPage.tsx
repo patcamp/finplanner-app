@@ -101,6 +101,8 @@ export function HouseholdPage({ plan, onPlanChange }: HouseholdPageProps) {
           <button
             key={id}
             type="button"
+            role="tab"
+            aria-selected={tab === id}
             className={`tab${tab === id ? ' is-active' : ''}`}
             onClick={() => setTab(id)}
           >

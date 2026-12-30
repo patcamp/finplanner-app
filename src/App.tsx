@@ -69,6 +69,30 @@ export default function App() {
     if (route.name !== 'clients' && clientId) openClient(clientId)
   }, [clientId, route.name, openClient])
 
+  useEffect(() => {
+    const labelTables = () => {
+      document.querySelectorAll('table').forEach((table) => {
+        const headers = [...table.querySelectorAll('thead th')].map((header) => header.textContent?.trim() ?? '')
+        table.querySelectorAll('tbody tr').forEach((row) => {
+          ;[...row.children].forEach((cell, index) => {
+            if (cell instanceof HTMLElement) {
+              cell.dataset.label = headers[index] ?? ''
+              cell.querySelectorAll('input, select, textarea').forEach((field) => {
+                if (!field.getAttribute('aria-label') && !field.getAttribute('aria-labelledby') && !(field as HTMLInputElement).labels?.length) {
+                  field.setAttribute('aria-label', headers[index] || 'Value')
+                }
+              })
+            }
+          })
+        })
+      })
+    }
+    labelTables()
+    const observer = new MutationObserver(labelTables)
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [route])
+
   const missingClient = route.name !== 'clients' && !client
 
   const downloadExport = useCallback(() => {
