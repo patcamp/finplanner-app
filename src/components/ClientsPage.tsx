@@ -1,6 +1,8 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { householdLabel, portfolioValue, retirementSpending } from '../data/defaults'
+import { isDemonstrationPlan } from '../data/demoHouseholds'
 import { netWorthSummary } from '../engine/balanceSheet'
+import { simulatePlan } from '../engine/simulate'
 import { formatMoneyExact } from '../lib/format'
 import type { ClientRecord } from '../types/plan'
 
@@ -14,6 +16,7 @@ interface ClientsPageProps {
   onImport: (raw: string) => void
   onRestoreSample: () => void
   onRestoreHnwSample: () => void
+  onLoadDemoBook: () => void
 }
 
 export function ClientsPage({
@@ -26,20 +29,45 @@ export function ClientsPage({
   onImport,
   onRestoreSample,
   onRestoreHnwSample,
+  onLoadDemoBook,
 }: ClientsPageProps) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [pendingDelete, setPendingDelete] = useState<ClientRecord | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
+  const readiness = useMemo(() => {
+    const next: Record<string, number> = {}
+    for (const client of clients) {
+      const summary = simulatePlan(client.plan, {
+        trials: 40,
+        includeDrivers: false,
+        includeSupportedSpending: false,
+        includeComparisons: false,
+        includeCashFlow: false,
+      })
+      next[client.id] = summary.success_rate
+    }
+    return next
+  }, [clients])
+
+  const investable = clients.reduce((sum, client) => sum + portfolioValue(client.plan), 0)
+  const attention = clients.filter((client) => (readiness[client.id] ?? 1) < 0.9)
+  const upcoming = [...clients]
+    .filter((client) => client.plan.household.meeting_date)
+    .sort((a, b) => (a.plan.household.meeting_date ?? '').localeCompare(b.plan.household.meeting_date ?? ''))
+    .slice(0, 4)
+  const recent = [...clients]
+    .sort((a, b) => b.plan.updated_at.localeCompare(a.plan.updated_at))
+    .slice(0, 4)
 
   return (
     <div className="page">
       <div className="page__header">
         <div>
-          <p className="eyebrow">Households</p>
+          <p className="eyebrow">Advisor dashboard</p>
           <h1>Clients</h1>
           <p className="lede">
-            Open a household to prepare the meeting, or add a new plan. Work stays in this
-            browser and can be exported as JSON.
+            Demonstration households use synthetic figures. Open a household to prepare the meeting.
+            Work stays in this browser unless an advisor is signed in.
           </p>
         </div>
         <div className="page__actions">
@@ -48,6 +76,9 @@ export function ClientsPage({
           </button>
           <button type="button" className="ghost-button" onClick={onRestoreHnwSample}>
             Restore high-net-worth sample
+          </button>
+          <button type="button" className="ghost-button" onClick={onLoadDemoBook}>
+            Load demonstration book
           </button>
           <button type="button" className="ghost-button" onClick={onExport}>
             Export JSON
@@ -84,6 +115,48 @@ export function ClientsPage({
 
       {importError ? <p className="form-error">{importError}</p> : null}
 
+      <section className="dashboard-grid" aria-label="Book summary">
+        <article className="dashboard-card">
+          <p className="eyebrow">Households</p>
+          <p className="metric">{clients.length}</p>
+        </article>
+        <article className="dashboard-card">
+          <p className="eyebrow">Investable assets</p>
+          <p className="metric">{formatMoneyExact(investable)}</p>
+        </article>
+        <article className="dashboard-card">
+          <p className="eyebrow">Need attention</p>
+          <p className="metric">{attention.length}</p>
+          <p className="rail-note">Funded share under 90% on a 40-path planning estimate.</p>
+        </article>
+        <article className="dashboard-card">
+          <p className="eyebrow">Upcoming meetings</p>
+          <ul className="dashboard-list">
+            {upcoming.map((client) => (
+              <li key={client.id}>
+                <button type="button" className="text-button" onClick={() => onOpen(client.id)}>
+                  {householdLabel(client.plan)}
+                </button>
+                <span>{client.plan.household.meeting_date}</span>
+              </li>
+            ))}
+          </ul>
+        </article>
+        <article className="dashboard-card">
+          <p className="eyebrow">Recently updated</p>
+          <ul className="dashboard-list">
+            {recent.map((client) => (
+              <li key={client.id}>
+                <button type="button" className="text-button" onClick={() => onOpen(client.id)}>
+                  {householdLabel(client.plan)}
+                </button>
+                <span>{client.plan.updated_at.slice(0, 10)}</span>
+              </li>
+            ))}
+          </ul>
+        </article>
+      </section>
+
       <div className="client-table-wrap">
         <table className="data-table">
           <thead>
@@ -111,6 +184,10 @@ export function ClientsPage({
                     >
                       {householdLabel(client.plan)}
                     </button>
+                    {isDemonstrationPlan(client.plan) ? <span className="demo-label">Demonstration</span> : null}
+                    {readiness[client.id] != null ? (
+                      <span className="rail-note"> {Math.round(readiness[client.id] * 100)}% funded</span>
+                    ) : null}
                   </td>
                   <td>{client.plan.household.meeting_date ?? '—'}</td>
                   <td>

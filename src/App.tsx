@@ -134,6 +134,10 @@ export default function App() {
             const id = store.restoreHnwSample()
             navigate({ name: 'plan', clientId: id })
           }}
+          onLoadDemoBook={() => {
+            store.loadDemoBook()
+            navigate({ name: 'clients' })
+          }}
         />
       )
     }

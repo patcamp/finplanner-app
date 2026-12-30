@@ -1,4 +1,5 @@
-import { createBlankPlan, createHnwSamplePlan, createSamplePlan } from '../data/defaults'
+import { createBlankPlan, createSamplePlan } from '../data/defaults'
+import { createDemoBookPlans } from '../data/demoHouseholds'
 import { DEFAULT_SCENARIOS } from '../data/scenarios'
 import { migratePlanShape } from '../engine/migrate'
 import type { ClientBook, ClientRecord, Plan } from '../types/plan'
@@ -86,15 +87,11 @@ export function normalizePlan(plan: Plan): Plan {
 }
 
 function sampleBook(): ClientBook {
-  const hale = createSamplePlan()
-  const voss = createHnwSamplePlan()
+  const plans = createDemoBookPlans()
   return {
     version: 3,
-    clients: [
-      { id: hale.household.id, plan: hale },
-      { id: voss.household.id, plan: voss },
-    ],
-    activeClientId: hale.household.id,
+    clients: plans.map((plan) => ({ id: plan.household.id, plan })),
+    activeClientId: plans[0]?.household.id ?? null,
   }
 }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.0
+
+- Added an advisor dashboard and three labeled synthetic demonstration households.
+
 ## 2.5.1
 
 - Tightened the phone plan, tax, and Present screens so supported spending never shows as zero before it is calculated.
