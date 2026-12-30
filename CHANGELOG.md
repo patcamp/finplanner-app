@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.0
+
+- Added advisor sign-in, firm-scoped Supabase storage, and a Vercel deployment setup that stays on free tiers.
+
 ## 2.3.0
 
 - Added an optional planning assistant with tool-backed figures, client memory, redaction, and an audit log.

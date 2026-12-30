@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { AuthPanel } from './components/AuthPanel'
+import { cloudConfigured } from './cloud/config'
+import { getSupabase } from './cloud/client'
 import { AppShell } from './components/AppShell'
 import { ClientsPage } from './components/ClientsPage'
 import { GoalsPage } from './components/GoalsPage'
@@ -29,6 +32,18 @@ const SPENDING_OPTIONS = {
 export default function App() {
   const [route, navigate] = useHashRoute()
   const store = useClientBook()
+  const [authOpen, setAuthOpen] = useState(false)
+  const [accountEmail, setAccountEmail] = useState<string | null>(null)
+
+  useEffect(() => {
+    const supabase = getSupabase()
+    if (!supabase) return
+    void supabase.auth.getSession().then(({ data }) => setAccountEmail(data.session?.user.email ?? null))
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      setAccountEmail(session?.user.email ?? null)
+    })
+    return () => data.subscription.unsubscribe()
+  }, [])
   const clientId = route.name === 'clients' ? store.activeClient?.id ?? null : route.clientId
   const client = store.book.clients.find((item) => item.id === clientId) ?? store.activeClient
   const plan = client?.plan ?? null
@@ -141,7 +156,24 @@ export default function App() {
       plan={plan}
       clientId={client?.id ?? null}
       onNavigate={navigate}
+      accountLabel={accountEmail ?? undefined}
+      onSignIn={cloudConfigured() ? () => setAuthOpen(true) : undefined}
+      onSignOut={() => {
+        void getSupabase()?.auth.signOut()
+      }}
     >
+      {store.importPrompt ? (
+        <div className="auth-panel" role="dialog" aria-label="Import local households">
+          <p>Import the households and memory already saved in this browser into your firm?</p>
+          <button type="button" className="primary-button" onClick={store.acceptImport}>
+            Import
+          </button>
+          <button type="button" className="text-button" onClick={store.dismissImport}>
+            Not now
+          </button>
+        </div>
+      ) : null}
+      {authOpen ? <AuthPanel onClose={() => setAuthOpen(false)} /> : null}
       {body}
     </AppShell>
   )

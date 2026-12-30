@@ -1,6 +1,6 @@
 # Goals-First Planning
 
-A client-side planning tool for advisor meetings. Change an input and the Monte Carlo range updates in the browser. Nothing is sent to a server. Households, plans, and scenarios are saved in `localStorage` and can be exported as JSON.
+A planning tool for advisor meetings. Change an input and the Monte Carlo range updates in the browser. With no Supabase settings, households stay in `localStorage`. When an advisor signs in, Supabase stores that firm's households. See `docs/DEPLOYMENT.md`.
 
 ## Architecture
 
@@ -16,7 +16,7 @@ Local setup:
 2. Set `OPENROUTER_API_KEY` to an OpenRouter key.
 3. Restart `npm run dev`.
 
-The Vite server proxies `/api/chat` and keeps the key off the client bundle. For a Vercel-style deploy, set the same environment variable and use `api/chat.ts`.
+The Vite server proxies `/api/chat` and keeps the key off the client bundle. On Vercel, `api/chat.ts` uses `OPENROUTER_API_KEY` and checks the Supabase session before it spends the hosted key. Copy `.env.example` for the full list of variables.
 
 The default model is `z-ai/glm-5.3:free`, a free OpenRouter model that supports tool calling. Settings can switch to Groq, Gemini, another OpenAI-compatible endpoint, local Ollama, or the practice assistant. A personal key can be stored in the browser, with a warning. Free hosted models may log prompts.
 

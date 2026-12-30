@@ -8,12 +8,54 @@ import {
   saveClientBook,
 } from '../state/persistence'
 import type { ClientBook, Plan } from '../types/plan'
+import { getSupabase } from '../cloud/client'
+import { pullMemory, pullRemoteBook, pushMemory, pushRemoteBook, softDeleteRemoteClient } from '../cloud/remote'
+import { mergeClientBooks, shouldOfferImport } from '../cloud/sync'
 
 export function useClientBook() {
   const [book, setBook] = useState<ClientBook>(() => loadClientBook())
+  const [importPrompt, setImportPrompt] = useState(false)
 
   useEffect(() => {
     saveClientBook(book)
+  }, [book])
+
+  useEffect(() => {
+    const supabase = getSupabase()
+    if (!supabase) return
+    const sync = () => {
+      void supabase.auth.getSession().then(async ({ data }) => {
+        if (!data.session) return
+        const remote = await pullRemoteBook()
+        if (remote) {
+          setBook((current) => mergeClientBooks(current, remote))
+        }
+        await pullMemory()
+        const offered = localStorage.getItem('finplanner.import.offered') === 'yes'
+        setImportPrompt(
+          shouldOfferImport({
+            signedIn: true,
+            alreadyOffered: offered,
+            localClientCount: loadClientBook().clients.length,
+          }),
+        )
+      })
+    }
+    sync()
+    const { data } = supabase.auth.onAuthStateChange(() => sync())
+    return () => data.subscription.unsubscribe()
+  }, [])
+
+  useEffect(() => {
+    const supabase = getSupabase()
+    if (!supabase) return
+    const timer = window.setTimeout(() => {
+      void supabase.auth.getSession().then(({ data }) => {
+        if (!data.session) return
+        void pushRemoteBook(book).then(() => pushMemory())
+      })
+    }, 800)
+    return () => window.clearTimeout(timer)
   }, [book])
 
   const activeClient = useMemo(() => {
@@ -63,6 +105,7 @@ export function useClientBook() {
 
   const remove = (clientId: string) => {
     setBook((current) => {
+      void softDeleteRemoteClient(clientId)
       const clients = current.clients.filter((client) => client.id !== clientId)
       if (clients.length === 0) {
         const plan = createSamplePlan()
@@ -136,5 +179,15 @@ export function useClientBook() {
     restoreHnwSample,
     exportJson,
     importJson,
+    importPrompt,
+    acceptImport: () => {
+      localStorage.setItem('finplanner.import.offered', 'yes')
+      setImportPrompt(false)
+      void pushRemoteBook(book).then(() => pushMemory())
+    },
+    dismissImport: () => {
+      localStorage.setItem('finplanner.import.offered', 'yes')
+      setImportPrompt(false)
+    },
   }
 }

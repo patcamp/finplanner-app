@@ -9,9 +9,12 @@ interface AppShellProps {
   clientId: string | null
   onNavigate: (route: AppRoute) => void
   children: ReactNode
+  accountLabel?: string
+  onSignIn?: () => void
+  onSignOut?: () => void
 }
 
-export function AppShell({ route, plan, clientId, onNavigate, children }: AppShellProps) {
+export function AppShell({ route, plan, clientId, onNavigate, children, accountLabel, onSignIn, onSignOut }: AppShellProps) {
   const nav = [
     { id: 'clients', label: 'Clients', enabled: true },
     { id: 'household', label: 'Household', enabled: Boolean(clientId) },
@@ -50,6 +53,11 @@ export function AppShell({ route, plan, clientId, onNavigate, children }: AppShe
         <p className="topbar__client">
           {plan ? householdLabel(plan) : 'Select a household'}
         </p>
+        {onSignIn ? (
+          <button type="button" className="text-button" onClick={accountLabel ? onSignOut : onSignIn}>
+            {accountLabel ? 'Sign out' : 'Sign in'}
+          </button>
+        ) : null}
       </header>
       <main className="app-main">{children}</main>
     </div>
