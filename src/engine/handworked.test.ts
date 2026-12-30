@@ -102,8 +102,11 @@ describe('hand-worked income tax', () => {
     // so taxable Social Security = min(34,000, 6,000 + 0.85 * 96,000) = 34,000.
     // AGI = 120,000 + 34,000 + 30,000 gains = 184,000.
     // Standard deduction, both 65+: 32,200 + 1,650 + 1,650 = 35,500.
-    // Taxable income = 148,500. Ordinary taxable income = 118,500.
-    // Ordinary tax = 2,480 + 9,120 + 17,700 * 0.22 = 15,494.
+    // Taxable income before the senior deduction = 148,500.
+    // Both spouses are 65+, so the senior deduction starts at 12,000 and phases out
+    // by 6% of MAGI above 150,000: 12,000 - 0.06 * 34,000 = 9,960.
+    // Ordinary taxable income = 148,500 - 9,960 - 30,000 gains = 108,540.
+    // Ordinary tax = 2,480 + 9,120 + 7,740 * 0.22 = 13,302.8.
     // Ordinary taxable income 118,500 is above the 98,900 zero-rate gains threshold,
     // so all 30,000 of gains are taxed at 15% = 4,500.
     // MAGI 184,000 is below the 250,000 NIIT threshold, so NIIT = 0.
@@ -125,8 +128,8 @@ describe('hand-worked income tax', () => {
     })
     expect(result.taxableSocialSecurity).toBe(34_000)
     expect(result.agi).toBe(184_000)
-    expect(result.ordinaryTaxable).toBe(118_500)
-    expect(result.federalOrdinary).toBeCloseTo(15_494, 0)
+    expect(result.ordinaryTaxable).toBe(108_540)
+    expect(result.federalOrdinary).toBeCloseTo(13_302.8, 0)
     expect(result.federalLtcg).toBeCloseTo(4_500, 0)
     expect(result.niit).toBe(0)
 

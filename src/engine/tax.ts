@@ -11,6 +11,7 @@ import {
   UNIFORM_LIFETIME,
 } from '../data/taxTables'
 import type { FilingStatus, TaxSettings } from '../types/plan'
+import { computeAnnualTax, emptyTaxInput } from '../tax'
 
 export interface TaxInput {
   filing: FilingStatus
@@ -159,46 +160,39 @@ export function qcdAllowed(age: number, requested: number, iraBalance: number): 
 }
 
 export function computeTax(input: TaxInput): TaxResult {
-  const qcdApplied = Math.min(Math.max(0, input.qcd), Math.max(0, input.iraDistributions))
-  const taxableIra = Math.max(0, input.iraDistributions - qcdApplied)
-  const otherOrdinary =
-    Math.max(0, input.wages) +
-    Math.max(0, input.pension) +
-    Math.max(0, input.otherOrdinary) +
-    taxableIra +
-    Math.max(0, input.rothConversions)
-  const taxableSs = taxableSocialSecurity(input.socialSecurity, otherOrdinary, input.filing)
-  const agi = otherOrdinary + taxableSs + Math.max(0, input.longTermGains)
-  const deduction = standardDeduction(input.filing, input.age, input.partnerAge)
-  const taxableIncome = Math.max(0, agi - deduction)
-  const ordinaryTaxable = Math.max(0, taxableIncome - Math.max(0, input.longTermGains))
-  const federalOrdinary = taxOnOrdinaryBrackets(ordinaryTaxable, input.filing)
-  const federalLtcg = longTermCapitalGainsTax(
-    ordinaryTaxable,
-    Math.max(0, input.longTermGains),
-    input.filing,
+  const detailed = computeAnnualTax(
+    emptyTaxInput({
+      filing: input.filing,
+      age: input.age,
+      partnerAge: input.partnerAge,
+      wages: input.wages,
+      pension: input.pension,
+      socialSecurity: input.socialSecurity,
+      k1Ordinary: input.otherOrdinary,
+      iraDistributions: input.iraDistributions,
+      rothConversions: input.rothConversions,
+      qcd: input.qcd,
+      longTermGains: input.longTermGains,
+      taxExemptInterest: input.taxExemptInterest,
+      state: input.stateOrdinaryRate > 0 ? 'custom' : 'none',
+      customStateRate: input.stateOrdinaryRate,
+      medicarePeople: input.medicarePeople,
+      irmaaLookbackMagi: null,
+    }),
   )
-  const magi = agi + Math.max(0, input.taxExemptInterest ?? 0)
-  const nii = Math.max(0, input.longTermGains)
-  const niit = niitTax(magi, nii, input.filing)
-  const stateTax =
-    ordinaryTaxable * Math.max(0, input.stateOrdinaryRate) +
-    Math.max(0, input.longTermGains) * Math.max(0, input.stateLtcgRate)
-  const irmaa = irmaaAnnualSurcharge(magi, input.filing, input.medicarePeople)
-  const totalTax = federalOrdinary + federalLtcg + niit + stateTax + irmaa
   return {
-    agi,
-    taxableIncome,
-    ordinaryTaxable,
-    taxableSocialSecurity: taxableSs,
-    federalOrdinary,
-    federalLtcg,
-    niit,
-    stateTax,
-    irmaa,
-    totalTax,
-    magi,
-    qcdApplied,
+    agi: detailed.agi,
+    taxableIncome: detailed.taxableIncome,
+    ordinaryTaxable: detailed.ordinaryTaxable,
+    taxableSocialSecurity: detailed.taxableSocialSecurity,
+    federalOrdinary: detailed.federalOrdinary,
+    federalLtcg: detailed.federalPreferential,
+    niit: detailed.niit,
+    stateTax: detailed.stateTax + detailed.nycTax,
+    irmaa: detailed.irmaa,
+    totalTax: detailed.totalTax,
+    magi: detailed.magi,
+    qcdApplied: Math.min(Math.max(0, input.qcd), Math.max(0, input.iraDistributions)),
   }
 }
 

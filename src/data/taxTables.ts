@@ -6,8 +6,7 @@ export interface OrdinaryBracket {
 }
 
 /** 2026 federal ordinary brackets, taxable income. Current law (Rev. Proc. 2025-32). */
-export const ORDINARY_BRACKETS_2026: Record<FilingStatus, OrdinaryBracket[]> = {
-  single: [
+const SINGLE_BRACKETS: OrdinaryBracket[] = [
     { upTo: 12_400, rate: 0.1 },
     { upTo: 50_400, rate: 0.12 },
     { upTo: 105_700, rate: 0.22 },
@@ -15,8 +14,9 @@ export const ORDINARY_BRACKETS_2026: Record<FilingStatus, OrdinaryBracket[]> = {
     { upTo: 256_225, rate: 0.32 },
     { upTo: 640_600, rate: 0.35 },
     { upTo: Number.POSITIVE_INFINITY, rate: 0.37 },
-  ],
-  married_joint: [
+  ]
+
+const JOINT_BRACKETS: OrdinaryBracket[] = [
     { upTo: 24_800, rate: 0.1 },
     { upTo: 100_800, rate: 0.12 },
     { upTo: 211_400, rate: 0.22 },
@@ -24,34 +24,44 @@ export const ORDINARY_BRACKETS_2026: Record<FilingStatus, OrdinaryBracket[]> = {
     { upTo: 512_450, rate: 0.32 },
     { upTo: 768_700, rate: 0.35 },
     { upTo: Number.POSITIVE_INFINITY, rate: 0.37 },
-  ],
+  ]
+
+export const ORDINARY_BRACKETS_2026: Record<FilingStatus, OrdinaryBracket[]> = {
+  single: SINGLE_BRACKETS,
+  married_joint: JOINT_BRACKETS,
+  qualifying_surviving_spouse: JOINT_BRACKETS,
 }
 
 export const STANDARD_DEDUCTION_2026: Record<FilingStatus, number> = {
   single: 16_100,
   married_joint: 32_200,
+  qualifying_surviving_spouse: 32_200,
 }
 
 export const ADDITIONAL_STANDARD_DEDUCTION_65 = {
   single: 2_050,
   married_joint: 1_650,
+  qualifying_surviving_spouse: 1_650,
 }
 
 /** Taxable-income thresholds where the 15% and 20% LTCG rates begin. */
 export const LTCG_THRESHOLDS_2026: Record<FilingStatus, { zero: number; fifteen: number }> = {
   single: { zero: 49_450, fifteen: 545_500 },
   married_joint: { zero: 98_900, fifteen: 613_700 },
+  qualifying_surviving_spouse: { zero: 98_900, fifteen: 613_700 },
 }
 
 export const NIIT_RATE = 0.038
 export const NIIT_THRESHOLD: Record<FilingStatus, number> = {
   single: 200_000,
   married_joint: 250_000,
+  qualifying_surviving_spouse: 250_000,
 }
 
 export const SS_BASE: Record<FilingStatus, { first: number; second: number }> = {
   single: { first: 25_000, second: 34_000 },
   married_joint: { first: 32_000, second: 44_000 },
+  qualifying_surviving_spouse: { first: 32_000, second: 44_000 },
 }
 
 export const QCD_LIMIT_2026 = 111_000
@@ -80,6 +90,13 @@ export const IRMAA_TIERS_2026: Record<FilingStatus, IrmaaTier[]> = {
     { magiOver: 500_000, partBSurchargeMonthly: 487.0, partDSurchargeMonthly: 91.0 },
   ],
   married_joint: [
+    { magiOver: 218_000, partBSurchargeMonthly: 81.2, partDSurchargeMonthly: 14.5 },
+    { magiOver: 274_000, partBSurchargeMonthly: 202.9, partDSurchargeMonthly: 37.5 },
+    { magiOver: 342_000, partBSurchargeMonthly: 324.6, partDSurchargeMonthly: 60.4 },
+    { magiOver: 410_000, partBSurchargeMonthly: 446.3, partDSurchargeMonthly: 83.3 },
+    { magiOver: 750_000, partBSurchargeMonthly: 487.0, partDSurchargeMonthly: 91.0 },
+  ],
+  qualifying_surviving_spouse: [
     { magiOver: 218_000, partBSurchargeMonthly: 81.2, partDSurchargeMonthly: 14.5 },
     { magiOver: 274_000, partBSurchargeMonthly: 202.9, partDSurchargeMonthly: 37.5 },
     { magiOver: 342_000, partBSurchargeMonthly: 324.6, partDSurchargeMonthly: 60.4 },

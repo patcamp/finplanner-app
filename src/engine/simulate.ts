@@ -34,12 +34,11 @@ import { createRng, drawNormal } from './rng'
 import { applyScenario, buildBehavioralDelta, clonePlan } from './scenarios'
 import {
   birthYearFromAge,
-  computeTax,
   qcdAllowed,
   requiredMinimumDistribution,
   roomInBracket,
-  stateRates,
 } from './tax'
+import { computeAnnualTax, emptyTaxInput } from '../tax'
 import {
   sleeveTotal,
   sleevesFromPlan,
@@ -49,7 +48,7 @@ import {
 
 export const DEFAULT_TRIALS = 1000
 export const DEFAULT_SEED = 20261220
-const DRIVER_TRIALS = 160
+const DRIVER_TRIALS = 80
 const SEARCH_TRIALS = 1000
 const COMPARISON_TRIALS = 200
 
@@ -88,6 +87,15 @@ interface YearDetail {
   gains: number
   ending: number
   unmet: number
+  magi: number
+  agi: number
+  taxableIncome: number
+  marginalRate: number
+  effectiveRate: number
+  bracketHeadroom: number
+  irmaaTier: number
+  amt: number
+  filing: string
 }
 
 interface PathResult {
@@ -390,26 +398,136 @@ function taxForYear(
   plan: Plan,
   age: number,
   state: YearTaxState,
-): ReturnType<typeof computeTax> {
+  lookbackMagi: number | null = null,
+): {
+  agi: number
+  taxableIncome: number
+  ordinaryTaxable: number
+  taxableSocialSecurity: number
+  federalOrdinary: number
+  federalLtcg: number
+  niit: number
+  stateTax: number
+  irmaa: number
+  totalTax: number
+  magi: number
+  qcdApplied: number
+} & {
+  detail: ReturnType<typeof computeAnnualTax>
+  filing: string
+} {
   const survivor = survivorFactor(plan, age) < 1
-  const filing = filingForPlan(plan, survivor)
-  const rates = stateRates(plan.tax)
-  return computeTax({
+  const deathAge = firstDeathAge(plan)
+  const yearsSinceDeath = deathAge == null ? 0 : Math.max(0, age - deathAge)
+  const filing = filingForPlan(plan, survivor, yearsSinceDeath)
+  const year = meetingYear(plan) + Math.max(0, age - Math.round(primaryMember(plan).current_age))
+  const retired = age >= Math.round(primaryMember(plan).retirement_age ?? 65)
+  const statePreset =
+    retired && plan.tax.retirement_state ? plan.tax.retirement_state : plan.tax.state_preset
+  const rental = (plan.real_estate ?? [])
+    .filter((item) => item.kind === 'rental')
+    .reduce((sum, item) => sum + Math.max(0, item.annual_net_income), 0)
+  const k1 = (plan.businesses ?? []).reduce((sum, item) => sum + Math.max(0, item.annual_income), 0)
+  const mortgage = (plan.liabilities ?? [])
+    .filter((item) => item.type === 'mortgage')
+    .reduce((sum, item) => sum + Math.max(0, item.balance) * Math.max(0, item.rate ?? 0), 0)
+  const detail = computeAnnualTax(
+    emptyTaxInput({
+      year,
+      yearsFromBase: Math.max(0, year - 2026),
+      inflation: plan.assumptions.inflation,
+      filing,
+      age,
+      partnerAge: partnerAgeAt(plan, age),
+      wages: state.wages,
+      k1Ordinary: Math.max(0, state.otherOrdinary - rental - k1) + k1,
+      rentalIncome: rental,
+      rentalDepreciation: rental * 0.15,
+      pension: state.pension,
+      socialSecurity: state.socialSecurity,
+      iraDistributions: state.ira,
+      rothConversions: state.conversion,
+      qcd: state.qcd,
+      longTermGains: state.gains,
+      itemize: plan.tax.itemize || mortgage > 0 || plan.charitable.daf_annual > 0,
+      mortgageInterest: plan.tax.mortgage_interest || mortgage,
+      charitableCash: plan.tax.charitable_cash,
+      charitableProperty: plan.charitable.daf_appreciated_stock ? plan.charitable.daf_annual : 0,
+      saltPaid: 0,
+      qbi: k1,
+      qbiWages: 0,
+      qbiSstb: false,
+      state: statePreset,
+      customStateRate: plan.tax.state_ordinary_rate,
+      nycResident: statePreset === 'ny_nyc',
+      lawChange: plan.tax.law_change ?? 'current',
+      medicarePeople: age >= 65 ? (survivor || !partnerMember(plan) ? 1 : 2) : 0,
+      irmaaLookbackMagi: lookbackMagi,
+    }),
+  )
+  const saltPaid = detail.stateTax + detail.nycTax
+  const withSalt =
+    saltPaid > 0 && (plan.tax.itemize || mortgage > 0 || plan.charitable.daf_annual > 0)
+      ? computeAnnualTax(
+          emptyTaxInput({
+            year,
+            yearsFromBase: Math.max(0, year - 2026),
+            inflation: plan.assumptions.inflation,
+            filing,
+            age,
+            partnerAge: partnerAgeAt(plan, age),
+            wages: state.wages,
+            k1Ordinary: Math.max(0, state.otherOrdinary - rental - k1) + k1,
+            rentalIncome: rental,
+            rentalDepreciation: rental * 0.15,
+            pension: state.pension,
+            socialSecurity: state.socialSecurity,
+            iraDistributions: state.ira,
+            rothConversions: state.conversion,
+            qcd: state.qcd,
+            longTermGains: state.gains,
+            itemize: true,
+            mortgageInterest: plan.tax.mortgage_interest || mortgage,
+            charitableCash: plan.tax.charitable_cash,
+            charitableProperty: plan.charitable.daf_appreciated_stock ? plan.charitable.daf_annual : 0,
+            saltPaid,
+            qbi: k1,
+            state: statePreset,
+            customStateRate: plan.tax.state_ordinary_rate,
+            nycResident: statePreset === 'ny_nyc',
+            lawChange: plan.tax.law_change ?? 'current',
+            medicarePeople: age >= 65 ? (survivor || !partnerMember(plan) ? 1 : 2) : 0,
+            irmaaLookbackMagi: lookbackMagi,
+          }),
+        )
+      : detail
+  return {
+    agi: withSalt.agi,
+    taxableIncome: withSalt.taxableIncome,
+    ordinaryTaxable: withSalt.ordinaryTaxable,
+    taxableSocialSecurity: withSalt.taxableSocialSecurity,
+    federalOrdinary: withSalt.federalOrdinary,
+    federalLtcg: withSalt.federalPreferential,
+    niit: withSalt.niit,
+    stateTax: withSalt.stateTax + withSalt.nycTax,
+    irmaa: withSalt.irmaa,
+    totalTax: withSalt.totalTax,
+    magi: withSalt.magi,
+    qcdApplied: Math.min(Math.max(0, state.qcd), Math.max(0, state.ira)),
+    detail: withSalt,
     filing,
-    age,
-    partnerAge: partnerAgeAt(plan, age),
-    wages: state.wages,
-    pension: state.pension,
-    socialSecurity: state.socialSecurity,
-    otherOrdinary: state.otherOrdinary,
-    iraDistributions: state.ira,
-    rothConversions: state.conversion,
-    qcd: state.qcd,
-    longTermGains: state.gains,
-    stateOrdinaryRate: rates.ordinary,
-    stateLtcgRate: rates.ltcg,
-    medicarePeople: age >= 65 ? (survivor || !partnerMember(plan) ? 1 : 2) : 0,
-  })
+  }
+}
+
+function firstDeathAge(plan: Plan): number | null {
+  const partner = partnerMember(plan)
+  if (!partner) return null
+  const primary = primaryMember(plan)
+  const primaryDeath = primary.longevity_age ?? plan.assumptions.longevity_default
+  const partnerDeath =
+    primary.current_age +
+    ((partner.longevity_age ?? plan.assumptions.longevity_default) - partner.current_age)
+  return Math.min(primaryDeath, partnerDeath)
 }
 
 function stepYear(
@@ -418,6 +536,7 @@ function stepYear(
   age: number,
   yearIndex: number,
   annualReturn: number,
+  lookbackMagi: number | null = null,
 ): YearDetail {
   const plan = inputs.plan
   applyDrawdownIfNeeded(inputs, sleeves, yearIndex)
@@ -481,7 +600,7 @@ function stepYear(
       conversion: 0,
       qcd,
       gains: gainsFromSale,
-    })
+    }, lookbackMagi)
     const room = roomInBracket(
       preview.ordinaryTaxable,
       filingForPlan(plan, survivorFactor(plan, age) < 1),
@@ -527,7 +646,7 @@ function stepYear(
     conversion,
     qcd,
     gains,
-  })
+  }, lookbackMagi)
 
   const spendingForPortfolio =
     age >= inputs.retirementAge
@@ -558,10 +677,10 @@ function stepYear(
       conversion,
       qcd,
       gains,
-    })
+    }, lookbackMagi)
     taxTotal = lastTax.totalTax
   } else {
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < 8; i += 1) {
       const snapshot = { ...sleeves }
       const drawn = withdrawFromSleeves(
         snapshot,
@@ -579,7 +698,7 @@ function stepYear(
         conversion,
         qcd,
         gains: trialGains,
-      })
+      }, lookbackMagi)
       const nextNeed = Math.max(
         0,
         spendingForPortfolio + lastTax.totalTax - portfolioIncome - rmdTaxable - crtIncome,
@@ -608,8 +727,32 @@ function stepYear(
       conversion,
       qcd,
       gains,
-    })
+    }, lookbackMagi)
     taxTotal = lastTax.totalTax
+    const shortfall =
+      spendingForPortfolio + taxTotal - portfolioIncome - rmdTaxable - crtIncome - withdrawal
+    if (shortfall > 25) {
+      const extra = withdrawFromSleeves(
+        sleeves,
+        shortfall,
+        plan.withdrawals.strategy,
+        ordinaryRoom,
+      )
+      Object.assign(sleeves, extra.sleeves)
+      gains += extra.realizedGains
+      withdrawal += shortfall - extra.unmet
+      lastTax = taxForYear(plan, age, {
+        wages: wagesForTax,
+        pension: income.pension,
+        socialSecurity: income.social_security,
+        otherOrdinary: income.other_income + crtIncome,
+        ira: rmdTaxable + drawn.traditionalTaken + extra.traditionalTaken,
+        conversion,
+        qcd,
+        gains,
+      }, lookbackMagi)
+      taxTotal = lastTax.totalTax
+    }
     const leftover =
       portfolioIncome + rmdTaxable + crtIncome + withdrawal - spendingForPortfolio - taxTotal
     if (leftover > 0) {
@@ -641,6 +784,15 @@ function stepYear(
     gains,
     ending,
     unmet: Math.max(0, spendingForPortfolio + (afterTax ? taxTotal : 0) - portfolioIncome - rmdTaxable - crtIncome - withdrawal),
+    magi: lastTax.magi,
+    agi: lastTax.agi,
+    taxableIncome: lastTax.taxableIncome,
+    marginalRate: lastTax.detail.marginalOrdinaryRate,
+    effectiveRate: lastTax.detail.effectiveRate,
+    bracketHeadroom: lastTax.detail.bracketHeadroom,
+    irmaaTier: lastTax.detail.irmaaTier,
+    amt: lastTax.detail.amt,
+    filing: lastTax.filing,
   }
 }
 
@@ -675,8 +827,24 @@ function projectPath(
           gains: 0,
           ending: 0,
           unmet: 0,
+          magi: 0,
+          agi: 0,
+          taxableIncome: 0,
+          marginalRate: 0,
+          effectiveRate: 0,
+          bracketHeadroom: 0,
+          irmaaTier: 0,
+          amt: 0,
+          filing: '',
         }
-      : stepYear(inputs, sleeves, age, yearIndex, annualReturn)
+      : stepYear(
+          inputs,
+          sleeves,
+          age,
+          yearIndex,
+          annualReturn,
+          yearIndex >= 2 ? details[yearIndex - 2]?.magi ?? null : null,
+        )
     details.push(detail)
     lifetimeTaxes += detail.tax
     irmaaTotal += detail.irmaa
@@ -1049,6 +1217,14 @@ function buildCashFlow(inputs: ResolvedInputs, path: PathResult): CashFlowYear[]
       qcd: detail?.qcd ?? 0,
       roth_conversion: detail?.conversion ?? 0,
       realized_gains: detail?.gains ?? 0,
+      agi: detail?.agi ?? 0,
+      taxable_income: detail?.taxableIncome ?? 0,
+      marginal_rate: detail?.marginalRate ?? 0,
+      effective_rate: detail?.effectiveRate ?? 0,
+      bracket_headroom: detail?.bracketHeadroom ?? 0,
+      irmaa_tier: detail?.irmaaTier ?? 0,
+      amt: detail?.amt ?? 0,
+      filing_status: detail?.filing ?? '',
     })
   }
   const last = rows.at(-1)
@@ -1156,7 +1332,6 @@ function compareStrategies(plan: Plan, seed: number): {
   const withdrawal = strategies.map((item) => {
     const draft = clonePlan(plan)
     draft.withdrawals.strategy = item.id
-    draft.roth_conversion = { ...draft.roth_conversion, enabled: false }
     const result = simulatePlan(draft, {
       trials: COMPARISON_TRIALS,
       seed,
@@ -1294,6 +1469,16 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
   const comparisons = includeComparisons
     ? compareStrategies(inputs.plan, seed)
     : { withdrawal: [], roth: [] }
+  for (const row of comparisons.withdrawal) {
+    if (row.id === inputs.plan.withdrawals.strategy) row.funded_share = successRate
+  }
+  if (inputs.plan.roth_conversion.enabled) {
+    const rothRow = comparisons.roth.find((row) => row.id === 'roth')
+    if (rothRow) rothRow.funded_share = successRate
+  } else {
+    const baseRow = comparisons.roth.find((row) => row.id === 'no-roth')
+    if (baseRow) baseRow.funded_share = successRate
+  }
   const concentrated = concentratedComparison(inputs.plan)
 
   return {
@@ -1329,6 +1514,8 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
     roth_comparison: comparisons.roth,
     concentrated_hold_ending: concentrated.hold,
     concentrated_diversify_ending: concentrated.diversify,
+    engine_version: '2.0.0',
+    tax_table_version: '2026.1',
   }
 }
 

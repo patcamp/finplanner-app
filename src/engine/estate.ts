@@ -154,9 +154,16 @@ export function computeEstateTax(args: {
   }
 }
 
-export function filingForPlan(plan: Plan, survivor: boolean): FilingStatus {
-  if (survivor) return 'single'
-  return plan.household.members.some((member) => member.role === 'partner')
-    ? plan.tax.filing_status
-    : 'single'
+export function filingForPlan(plan: Plan, survivor: boolean, yearsSinceDeath = 1): FilingStatus {
+  const married = plan.household.members.some((member) => member.role === 'partner')
+  if (!married) return 'single'
+  // The year of death is still filed jointly. After that the survivor files single,
+  // which is the widow's penalty, unless a qualifying-surviving-spouse election applies.
+  if (!survivor) return plan.tax.filing_status === 'single' ? 'married_joint' : plan.tax.filing_status
+  if (yearsSinceDeath <= 0) return 'married_joint'
+  const hasMinorChild = plan.household.members.some(
+    (member) => member.role === 'dependent' && member.current_age < 19,
+  )
+  if (hasMinorChild && yearsSinceDeath <= 2) return 'qualifying_surviving_spouse'
+  return 'single'
 }

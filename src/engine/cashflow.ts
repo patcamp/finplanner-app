@@ -271,6 +271,14 @@ export function cashFlowForYear(
     qcd: 0,
     roth_conversion: 0,
     realized_gains: 0,
+    agi: 0,
+    taxable_income: 0,
+    marginal_rate: 0,
+    effective_rate: 0,
+    bracket_headroom: 0,
+    irmaa_tier: 0,
+    amt: 0,
+    filing_status: '',
   }
 }
 

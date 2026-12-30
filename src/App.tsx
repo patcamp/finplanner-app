@@ -10,7 +10,7 @@ import { useClientBook } from './hooks/useClientBook'
 import { useHashRoute } from './hooks/useHashRoute'
 import { useSimulation } from './hooks/useSimulation'
 
-const BASE_OPTIONS = { includeDrivers: true } as const
+const BASE_OPTIONS = { includeDrivers: true, includeComparisons: false } as const
 
 export default function App() {
   const [route, navigate] = useHashRoute()

@@ -26,6 +26,10 @@ export const DEFAULT_TAX: TaxSettings = {
   state_ordinary_rate: 0,
   state_ltcg_rate: 0,
   display_basis: 'after_tax',
+  itemize: false,
+  mortgage_interest: 0,
+  charitable_cash: 0,
+  law_change: 'current',
 }
 
 export const DEFAULT_WITHDRAWALS: WithdrawalSettings = {

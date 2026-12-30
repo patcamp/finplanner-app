@@ -34,6 +34,7 @@ type WorkspaceTab =
   | 'estate'
   | 'scenarios'
   | 'stress'
+  | 'tax'
 
 interface PlanWorkspaceProps {
   plan: Plan
@@ -60,16 +61,28 @@ export function PlanWorkspace({
   const [tab, setTab] = useState<WorkspaceTab>('projection')
   const [scenarioResults, setScenarioResults] = useState<Record<string, ResultSummary>>({})
   const [stressId, setStressId] = useState<string>(STRESS_SCENARIO_IDS[0])
+  const [strategyResult, setStrategyResult] = useState<ResultSummary | null>(null)
   const member = primaryMember(plan)
   const goal = retirementGoal(plan)
   const spending = retirementSpending(plan)
+
+  useEffect(() => {
+    if (tab !== 'strategies') return
+    let cancelled = false
+    simulatePlanAsync(plan, { includeDrivers: false, includeComparisons: true }).then((summary) => {
+      if (!cancelled) setStrategyResult(summary)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [plan, tab])
 
   useEffect(() => {
     if (tab !== 'scenarios' && tab !== 'stress') return
     let cancelled = false
     const ids =
       tab === 'stress'
-        ? ['scenario-base', ...STRESS_SCENARIO_IDS]
+        ? ['scenario-base', stressId]
         : [
             'scenario-base',
             ...COMPARISON_SCENARIO_IDS,
@@ -84,20 +97,19 @@ export function PlanWorkspace({
               .map((item) => item.id),
           ]
 
-    Promise.all(
-      ids.map(async (id) => {
-        const scenario = findScenario(plan, id)
-        const summary = await simulatePlanAsync(plan, LIVE_OPTIONS, scenario)
-        return [id, summary] as const
-      }),
-    ).then((entries) => {
-      if (!cancelled) setScenarioResults(Object.fromEntries(entries))
+    ids.forEach((id) => {
+      const scenario = findScenario(plan, id)
+      simulatePlanAsync(plan, LIVE_OPTIONS, scenario).then((summary) => {
+        if (!cancelled) {
+          setScenarioResults((current) => ({ ...current, [id]: summary }))
+        }
+      })
     })
 
     return () => {
       cancelled = true
     }
-  }, [plan, tab])
+  }, [plan, tab, stressId])
 
   const comparisonRows = useMemo(() => {
     const ids = [
@@ -149,6 +161,7 @@ export function PlanWorkspace({
               ['estate', 'Estate'],
               ['scenarios', 'Scenarios'],
               ['stress', 'Stress'],
+              ['tax', 'Tax'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -268,6 +281,8 @@ export function PlanWorkspace({
         </aside>
 
         <section className="workspace__main">
+          {tab === 'tax' ? <TaxPanel result={result} /> : null}
+
           {tab === 'projection' ? (
             <>
               <p className="eyebrow">Base plan · {basisLabel}</p>
@@ -381,7 +396,7 @@ export function PlanWorkspace({
                   </tr>
                 </thead>
                 <tbody>
-                  {result.withdrawal_comparison.map((row) => (
+                  {(strategyResult ?? result).withdrawal_comparison.map((row) => (
                     <tr key={row.id}>
                       <td>{row.name}</td>
                       <td>{formatMoney(row.lifetime_taxes)}</td>
@@ -404,7 +419,7 @@ export function PlanWorkspace({
                   </tr>
                 </thead>
                 <tbody>
-                  {result.roth_comparison.map((row) => (
+                  {(strategyResult ?? result).roth_comparison.map((row) => (
                     <tr key={row.id}>
                       <td>{row.name}</td>
                       <td>{formatMoney(row.lifetime_taxes)}</td>
@@ -415,12 +430,12 @@ export function PlanWorkspace({
                   ))}
                 </tbody>
               </table>
-              {result.concentrated_hold_ending > 0 ? (
+              {(strategyResult ?? result).concentrated_hold_ending > 0 ? (
                 <p className="assumption-note">
                   Holding the concentrated stock leaves about{' '}
-                  {formatMoney(result.concentrated_hold_ending)} at the horizon. Selling it down
+                  {formatMoney((strategyResult ?? result).concentrated_hold_ending)} at the horizon. Selling it down
                   on the planned schedule leaves about{' '}
-                  {formatMoney(result.concentrated_diversify_ending)}, after capital gains tax.
+                  {formatMoney((strategyResult ?? result).concentrated_diversify_ending)}, after capital gains tax.
                 </p>
               ) : null}
             </div>
@@ -602,6 +617,78 @@ export function PlanWorkspace({
             </p>
           ) : null}
         </section>
+      </div>
+    </div>
+  )
+}
+
+function TaxPanel({ result }: { result: ResultSummary }) {
+  const rows = result.cash_flow.filter((row) => row.living_spending > 0 || row.total_tax > 0).slice(0, 12)
+  const focus = rows.find((row) => row.age === result.retirement_age + 4) ?? rows[0]
+  return (
+    <div className="tax-panel">
+      <h2>Year-by-year tax detail</h2>
+      <p className="lede">
+        Each year is a planning version of the federal return, with state tax, Medicare
+        surcharges from income two years earlier, and the room left in the current bracket.
+      </p>
+      {focus ? (
+        <div className="metric-grid">
+          <div>
+            <p className="eyebrow">Age {focus.age} AGI</p>
+            <p>{formatMoney(focus.agi)}</p>
+          </div>
+          <div>
+            <p className="eyebrow">Taxable income</p>
+            <p>{formatMoney(focus.taxable_income)}</p>
+          </div>
+          <div>
+            <p className="eyebrow">Marginal rate</p>
+            <p>{formatPercent(focus.marginal_rate)}</p>
+          </div>
+          <div>
+            <p className="eyebrow">Bracket headroom</p>
+            <p>{formatMoney(focus.bracket_headroom)}</p>
+          </div>
+          <div>
+            <p className="eyebrow">IRMAA tier</p>
+            <p>{focus.irmaa_tier === 0 ? 'Standard premium' : `Tier ${focus.irmaa_tier}`}</p>
+          </div>
+        </div>
+      ) : null}
+      <div className="table-scroll">
+        <table className="data-table data-table--dense">
+          <thead>
+            <tr>
+              <th>Age</th>
+              <th>Filing</th>
+              <th>AGI</th>
+              <th>Taxable</th>
+              <th>Federal</th>
+              <th>State</th>
+              <th>AMT</th>
+              <th>IRMAA</th>
+              <th>Headroom</th>
+              <th>Effective</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.age}>
+                <td>{row.age}</td>
+                <td>{row.filing_status === 'married_joint' ? 'Joint' : row.filing_status === 'single' ? 'Single' : row.filing_status}</td>
+                <td>{formatMoney(row.agi)}</td>
+                <td>{formatMoney(row.taxable_income)}</td>
+                <td>{formatMoney(row.federal_tax)}</td>
+                <td>{formatMoney(row.state_tax)}</td>
+                <td>{formatMoney(row.amt)}</td>
+                <td>{formatMoney(row.irmaa)}</td>
+                <td>{formatMoney(row.bracket_headroom)}</td>
+                <td>{formatPercent(row.effective_rate)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   )

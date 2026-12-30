@@ -2,6 +2,10 @@
 
 A client-side planning tool for advisor meetings. Change an input and the Monte Carlo range updates in the browser. Nothing is sent to a server. Households, plans, and scenarios are saved in `localStorage` and can be exported as JSON.
 
+## Architecture
+
+Planning math lives in `src/engine` and `src/tax`. The screens are in `src/components`. See `docs/ARCHITECTURE.md`, `docs/TAX_METHODOLOGY.md`, and `docs/ASSUMPTIONS.md`.
+
 ## Run
 
 ```bash
