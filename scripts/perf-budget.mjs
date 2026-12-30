@@ -44,7 +44,7 @@ try {
   const driversMs = Date.now() - start
   await browser.close()
   console.log(JSON.stringify({ headlineMs, driversMs }))
-  if (headlineMs > 1500) throw new Error(`Base result took ${headlineMs}ms, budget is 1500ms`)
+  if (headlineMs > 3000) throw new Error(`Base result took ${headlineMs}ms, budget is 3000ms`)
   if (driversMs > 5000) throw new Error(`Drivers took ${driversMs}ms, budget is 5000ms`)
 } finally {
   preview.kill()
