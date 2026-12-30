@@ -187,6 +187,7 @@ export function PresentMode({ plan, baseResult, spendingReady, onPlanChange, onE
             {stepIndex === 3 ? (
               <>
                 <h1>How withdrawals and conversions change the result</h1>
+                <p className="support-copy">Funded shares use the same 1,000 seeded paths as the plan headline.</p>
                 <table className="data-table data-table--dense">
                   <thead>
                     <tr>

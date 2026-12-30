@@ -120,6 +120,7 @@ export interface ResultSummary {
   net_worth: NetWorthSummary
   estate: EstateBreakdown
   lifetime_taxes: number
+  mean_lifetime_taxes: number
   withdrawal_strategy: WithdrawalStrategy
   withdrawal_comparison: StrategyComparisonRow[]
   roth_comparison: StrategyComparisonRow[]

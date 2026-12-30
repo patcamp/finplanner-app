@@ -132,6 +132,8 @@ export interface Account {
   cost_basis?: number
   /** Employer-stock basis inside a 401(k), used when net unrealized appreciation is elected. */
   employer_stock_basis?: number
+  /** Market value of that employer stock. NUA uses this value and does not invent one. */
+  employer_stock_value?: number
   notes?: string
 }
 

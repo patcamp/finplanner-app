@@ -455,6 +455,7 @@ export function PlanWorkspace({
               <p className="lede">
                 Each row uses the same household. Lifetime taxes, ending wealth, funded share,
                 Medicare surcharge, and the after-tax amount left to heirs are compared.
+                Funded shares use the same 1,000 seeded paths as the plan headline.
               </p>
               <h3>Withdrawal order</h3>
               <table className="data-table data-table--dense">
@@ -505,8 +506,9 @@ export function PlanWorkspace({
               <h3>Planning actions</h3>
               <p className="lede">
                 Each row turns on one action and compares lifetime taxes and ending wealth with the current plan.
-                Loss harvesting banks losses from down years. Asset location keeps bond-like returns inside tax-deferred accounts.
-                Net unrealized appreciation taxes employer-stock basis as ordinary income and the growth as a long-term gain.
+                Funded shares use the same 1,000 seeded paths as the plan headline.
+                Loss harvesting is measured on paths that include down years. Asset location keeps the portfolio return unchanged and taxes bond interest according to where the bonds are held.
+                Net unrealized appreciation uses the account's employer-stock basis and stored market value.
               </p>
               {(strategyResult ?? result).roth_five_year_warning ? (
                 <p className="assumption-note">{(strategyResult ?? result).roth_five_year_warning}</p>
