@@ -5,11 +5,20 @@ import { runTool, type PendingWrite, type ToolContext } from './tools'
 import { TOOL_DEFINITIONS } from './tools'
 import type { ChatMessage, ChatRequest, ChatResponse, ProviderSettings } from './types'
 
+export interface CalculationStep {
+  name: string
+  input: string
+  output: string
+}
+
 export interface AgentResult {
   text: string
   toolsCalled: string[]
   pending: PendingWrite[]
   toolPayloads: string[]
+  model: string
+  calculations: CalculationStep[]
+  practiceFallback: boolean
 }
 
 async function callModel(
@@ -51,6 +60,7 @@ async function callModel(
   })
   const payload = (await response.json()) as {
     error?: string
+    model?: string
     choices?: Array<{
       message?: {
         content?: string
@@ -63,7 +73,7 @@ async function callModel(
   }
   const message = payload.choices?.[0]?.message
   return {
-    model: settings.model,
+    model: payload.model ?? settings.model,
     content: message?.content ?? '',
     toolCalls:
       message?.tool_calls?.map((call) => ({
@@ -94,16 +104,33 @@ export async function runAssistantTurn(options: {
   ]
   const toolsCalled: string[] = []
   const toolPayloads: string[] = []
+  const calculations: CalculationStep[] = []
   const pending: PendingWrite[] = []
+  let answeredBy = options.settings.provider === 'practice' ? 'practice-mock' : options.settings.model
+  let practiceFallback = false
   for (let step = 0; step < 4; step += 1) {
-    const response = await callModel(options.settings, { model: options.settings.model, messages, tools: TOOL_DEFINITIONS }, options.ownKey)
+    let response: ChatResponse
+    try {
+      response = await callModel(options.settings, { model: options.settings.model, messages, tools: TOOL_DEFINITIONS }, options.ownKey)
+    } catch (caught) {
+      if (options.settings.provider === 'practice') throw caught
+      practiceFallback = true
+      response = mockChat({ model: 'practice-mock', messages, tools: TOOL_DEFINITIONS })
+    }
+    answeredBy = response.model
     if (response.toolCalls.length === 0) {
       const restored = restoreText(response.content, map)
+      const prefix = practiceFallback
+        ? 'The hosted models were busy, so the practice assistant answered from the plan engine. '
+        : ''
       return {
-        text: guardAnswer(restored, toolPayloads),
+        text: `${prefix}${guardAnswer(restored, toolPayloads)}`,
         toolsCalled,
         pending,
         toolPayloads,
+        model: answeredBy,
+        calculations,
+        practiceFallback,
       }
     }
     messages.push({ role: 'assistant', content: response.content, toolCalls: response.toolCalls })
@@ -113,6 +140,7 @@ export async function runAssistantTurn(options: {
       if (outcome.pending) pending.push(outcome.pending)
       const payload = JSON.stringify(outcome.result)
       toolPayloads.push(payload)
+      calculations.push({ name: call.name, input: call.arguments || '{}', output: payload })
       messages.push({ role: 'tool', content: payload, toolCallId: call.id, name: call.name })
     }
   }
@@ -121,6 +149,9 @@ export async function runAssistantTurn(options: {
     toolsCalled,
     pending,
     toolPayloads,
+    model: answeredBy,
+    calculations,
+    practiceFallback,
   }
 }
 

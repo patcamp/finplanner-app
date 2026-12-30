@@ -5,6 +5,34 @@ export function mockChat(request: ChatRequest): ChatResponse {
   const userText = [...request.messages].reverse().find((message) => message.role === 'user')?.content ?? ''
   const toolMessages = request.messages.filter((message) => message.role === 'tool')
   if (toolMessages.length === 0) {
+    if (/meeting prep|meeting brief|brief/i.test(userText)) {
+      return {
+        model: request.model,
+        content: '',
+        toolCalls: [{ id: 'call-brief', name: 'build_meeting_brief', arguments: '{}' }],
+      }
+    }
+    if (/conservative/i.test(userText)) {
+      return {
+        model: request.model,
+        content: '',
+        toolCalls: [{ id: 'call-conservative', name: 'compare_conservative', arguments: '{}' }],
+      }
+    }
+    if (/retire at \d+/i.test(userText) && /vacation|purchase|\$1m|1,000,000|1000000/i.test(userText)) {
+      const age = Number(userText.match(/retire at (\d+)/i)?.[1] ?? 58)
+      return {
+        model: request.model,
+        content: '',
+        toolCalls: [
+          {
+            id: 'call-combined',
+            name: 'build_combined_what_if',
+            arguments: JSON.stringify({ retirementAge: age, purchaseAmount: 1_000_000 }),
+          },
+        ],
+      }
+    }
     if (/supported spending/i.test(userText)) {
       return {
         model: request.model,
@@ -75,13 +103,6 @@ export function mockChat(request: ChatRequest): ChatResponse {
         ],
       }
     }
-    if (/meeting prep|brief/i.test(userText)) {
-      return {
-        model: request.model,
-        content: '',
-        toolCalls: [{ id: 'call-summary', name: 'get_plan_summary', arguments: '{}' }],
-      }
-    }
     return {
       model: request.model,
       content: '',
@@ -91,10 +112,19 @@ export function mockChat(request: ChatRequest): ChatResponse {
   const payload = toolMessages.map((message) => message.content).join('\n')
   const funded = payload.match(/"fundedPercent":\s*(\d+)/)?.[1]
   const spending = payload.match(/"supportedSpending":\s*(\d+)/)?.[1]
+  const talking = payload.match(/"talkingPoints":\s*\[(.*?)\]/)?.[1]
   if (last?.role === 'tool' && /save_scenario/.test(toolMessages.map((message) => message.name).join(' '))) {
     return {
       model: request.model,
       content: 'I can save that what-if after you confirm it. The plan engine has not changed the household yet.',
+      toolCalls: [],
+    }
+  }
+  if (talking) {
+    const points = [...talking.matchAll(/"([^"]+)"/g)].map((match) => match[1]).join(' ')
+    return {
+      model: request.model,
+      content: `Meeting brief. ${points} These figures are computed by the plan engine.`,
       toolCalls: [],
     }
   }

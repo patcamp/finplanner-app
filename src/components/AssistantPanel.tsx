@@ -21,6 +21,7 @@ interface AssistantPanelProps {
   plan: Plan
   discreet?: boolean
   onPlanChange: (plan: Plan) => void
+  onOpenComparison?: (scenarioId: string) => void
   onClose: () => void
 }
 
@@ -34,11 +35,13 @@ const QUICK_ACTIONS = [
   { id: 'decline', label: 'Market decline', prompt: 'What if there is a market decline in the first year?' },
   { id: 'spending', label: 'Supported spending', prompt: 'What supported spending does the plan engine compute?' },
   { id: 'risks', label: 'Plan risks', prompt: 'What are the plan risks?' },
+  { id: 'combined', label: 'Retire and buy a home', prompt: 'What if they retire at 58 and buy a $1M vacation home?' },
+  { id: 'conservative', label: 'Conservative scenario', prompt: 'Compare with a more conservative scenario.' },
   { id: 'notes', label: 'Draft meeting notes', prompt: 'Draft follow-up meeting notes.' },
   { id: 'next', label: 'Next conversations', prompt: 'Suggest the next planning conversations, including Roth, IRMAA, estate exemption, and concentrated stock.' },
 ] as const
 
-export function AssistantPanel({ clientId, plan, discreet, onPlanChange, onClose }: AssistantPanelProps) {
+export function AssistantPanel({ clientId, plan, discreet, onPlanChange, onOpenComparison, onClose }: AssistantPanelProps) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [memoryOpen, setMemoryOpen] = useState(false)
   const [draft, setDraft] = useState('')
@@ -74,10 +77,13 @@ export function AssistantPanel({ clientId, plan, discreet, onPlanChange, onClose
         memoryNotes: memory.items.filter((item) => item.approved).map((item) => item.text),
       })
       let next = appendChat(loadMemory(), clientId, 'user', prompt, false)
-      next = appendChat(next, clientId, 'assistant', result.text, true)
+      next = appendChat(next, clientId, 'assistant', result.text, true, {
+        model: result.model,
+        calculations: result.calculations,
+      })
       next = appendAudit(next, clientId, {
         at: new Date().toISOString(),
-        model: currentSettings.model,
+        model: result.model,
         promptSummary: prompt.slice(0, 140),
         tools: result.toolsCalled,
       })
@@ -99,6 +105,7 @@ export function AssistantPanel({ clientId, plan, discreet, onPlanChange, onClose
   function confirmPending(item: PendingWrite) {
     if (item.kind === 'save_scenario' && item.scenario) {
       onPlanChange(applyConfirmedScenario(plan, item.scenario))
+      onOpenComparison?.(item.scenario.id)
       const next = upsertMemoryItem(loadMemory(), clientId, {
         id: `scenario-${item.scenario.id}`,
         kind: 'scenario_note',
@@ -151,10 +158,26 @@ export function AssistantPanel({ clientId, plan, discreet, onPlanChange, onClose
           </p>
         ) : (
           chat.map((message, index) => (
-            <p key={`${message.role}-${index}`} className={message.role === 'assistant' ? 'assistant__reply' : ''}>
-              {message.drafted ? <span className="assistant__mark">AI draft. </span> : null}
-              {message.text}
-            </p>
+            <div key={`${message.role}-${index}`} className={message.role === 'assistant' ? 'assistant__reply' : ''}>
+              <p>
+                {message.drafted ? <span className="assistant__mark">AI draft. </span> : null}
+                {message.text}
+              </p>
+              {message.model ? <p className="rail-note">Answered by {message.model}</p> : null}
+              {message.calculations && message.calculations.length > 0 ? (
+                <details className="assistant__calc">
+                  <summary>How this was calculated</summary>
+                  <p>Assumptions: illustrative plan assumptions, engine figures only, not tax or legal advice.</p>
+                  {message.calculations.map((step) => (
+                    <div key={`${step.name}-${step.input}`}>
+                      <p>Tool: {step.name}</p>
+                      <p>Inputs: {step.input}</p>
+                      <p>Engine output: {step.output}</p>
+                    </div>
+                  ))}
+                </details>
+              ) : null}
+            </div>
           ))
         )}
       </div>

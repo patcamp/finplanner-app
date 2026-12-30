@@ -13,6 +13,22 @@ function allowRequest(ip, now = Date.now()) {
   hits.set(ip, recent);
   return true;
 }
+var DEFAULT_FREE_MODELS = [
+  "z-ai/glm-5.3:free",
+  "google/gemma-4-31b-it:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "google/gemma-4-26b-a4b-it:free"
+];
+function resolveOpenRouterModels(env = {}, requested) {
+  const configured = (env.OPENROUTER_MODELS ?? "").split(",").map((item) => item.trim()).filter((item) => item.endsWith(":free"));
+  const single = env.OPENROUTER_MODEL?.trim();
+  const models = configured.length > 0 ? configured : [...single ? [single] : [], ...DEFAULT_FREE_MODELS];
+  if (requested && !models.includes(requested)) models.unshift(requested);
+  return [...new Set(models)];
+}
+function busyStatus(status) {
+  return status === 429 || status >= 500;
+}
 async function verifySupabaseJwt(authorization, env, fetchImpl = fetch) {
   const token = authorization?.replace(/^Bearer\s+/i, "").trim();
   const url = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || "").replace(/\/$/, "");
@@ -52,11 +68,12 @@ async function handleChatProxy(input) {
   if (!endpoint.startsWith("https://") && !endpoint.startsWith("http://127.0.0.1") && !endpoint.startsWith("http://localhost")) {
     return { status: 400, body: JSON.stringify({ error: "The model endpoint is not allowed." }), contentType: "application/json" };
   }
+  const env = input.env ?? globalThis.process?.env ?? {};
   const payload = parsed.payload ?? {};
-  if (!payload.model) {
-    payload.model = globalThis.process?.env?.OPENROUTER_MODEL || "z-ai/glm-5.3:free";
-    parsed.payload = payload;
-  }
+  const models = endpoint.includes("openrouter.ai") ? resolveOpenRouterModels(env, payload.model) : payload.model ? [payload.model] : resolveOpenRouterModels(env);
+  payload.model = models[0];
+  if (models.length > 1) payload.models = models;
+  parsed.payload = payload;
   const key = parsed.apiKey || input.serverKey;
   if (!key && !endpoint.includes("127.0.0.1") && !endpoint.includes("localhost")) {
     return {
@@ -66,15 +83,39 @@ async function handleChatProxy(input) {
     };
   }
   const fetchImpl = input.fetchImpl ?? fetch;
-  const response = await fetchImpl(`${endpoint}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...key ? { authorization: `Bearer ${key}` } : {}
-    },
-    body: JSON.stringify(parsed.payload ?? {})
-  });
-  const body = await response.text();
+  const sleep = input.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  let response = null;
+  let body = "";
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    response = await fetchImpl(`${endpoint}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...key ? { authorization: `Bearer ${key}` } : {}
+      },
+      body: JSON.stringify(parsed.payload ?? {})
+    });
+    body = await response.text();
+    if (response.ok || !busyStatus(response.status) || attempt === 1) break;
+    await sleep(input.retryDelayMs ?? 400);
+  }
+  if (!response) {
+    return {
+      status: 503,
+      body: JSON.stringify({ error: "Every free model is busy right now. The practice assistant can still answer from the plan engine." }),
+      contentType: "application/json"
+    };
+  }
+  if (!response.ok && busyStatus(response.status)) {
+    return {
+      status: 503,
+      body: JSON.stringify({
+        error: "Every free model is busy right now. The practice assistant can still answer from the plan engine.",
+        model: payload.model
+      }),
+      contentType: "application/json"
+    };
+  }
   return { status: response.status, body, contentType: response.headers.get("content-type") ?? "application/json" };
 }
 function serverKeyFromEnv(env = globalThis.process?.env ?? {}) {

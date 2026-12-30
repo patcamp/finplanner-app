@@ -76,6 +76,58 @@ describe('assistant grounding and privacy', () => {
     expect(oversized.status).toBe(413)
   })
 
+  it('retries a busy free model and falls back across the free model list', async () => {
+    const calls: string[] = []
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string; models?: string[] }
+      calls.push(`${body.model}|${(body.models ?? []).join(',')}`)
+      if (calls.length === 1) {
+        return new Response(JSON.stringify({ error: 'temporarily rate-limited upstream' }), { status: 429 })
+      }
+      return new Response(JSON.stringify({ model: 'google/gemma-4-31b-it:free', choices: [{ message: { content: 'ready' } }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    const result = await handleChatProxy({
+      ip: 'fallback',
+      serverKey: 'test-key',
+      retryDelayMs: 0,
+      fetchImpl,
+      env: {
+        OPENROUTER_MODELS:
+          'z-ai/glm-5.3:free,google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free,google/gemma-4-26b-a4b-it:free',
+      },
+      bodyText: JSON.stringify({
+        endpoint: 'https://openrouter.ai/api/v1',
+        payload: { messages: [{ role: 'user', content: 'ready' }] },
+      }),
+    })
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).toContain('z-ai/glm-5.3:free')
+    expect(calls[0]).toContain('google/gemma-4-26b-a4b-it:free')
+    expect(result.status).toBe(200)
+    expect(result.body).toContain('google/gemma-4-31b-it:free')
+  })
+
+  it('returns a busy message when every retry stays rate-limited', async () => {
+    const fetchImpl: typeof fetch = async () =>
+      new Response(JSON.stringify({ error: 'temporarily rate-limited upstream' }), { status: 429 })
+    const result = await handleChatProxy({
+      ip: 'busy',
+      serverKey: 'test-key',
+      retryDelayMs: 0,
+      fetchImpl,
+      env: { OPENROUTER_MODEL: 'z-ai/glm-5.3:free' },
+      bodyText: JSON.stringify({
+        endpoint: 'https://openrouter.ai/api/v1',
+        payload: { messages: [] },
+      }),
+    })
+    expect(result.status).toBe(503)
+    expect(result.body).toContain('practice assistant')
+  })
+
   it('returns a setup error when no key is configured', async () => {
     const result = await handleChatProxy({
       ip: 'no-key',
@@ -116,6 +168,35 @@ describe('assistant grounding and privacy', () => {
     expect(risks.source).toBe('computed by the plan engine')
     expect(risks.declineFundedPercent).toBe(decline.fundedPercent)
     expect(risks.risks.length).toBeGreaterThan(0)
+  }, 120_000)
+
+  it('builds a combined what-if, a meeting brief, and a conservative comparison from the engine', () => {
+    const plan = createHnwSamplePlan()
+    const context = { clientId: plan.household.id, plan, memory: emptyMemoryBook() }
+    const combined = runTool(
+      'build_combined_what_if',
+      JSON.stringify({ retirementAge: 58, purchaseAmount: 1_000_000 }),
+      context,
+    )
+    const brief = runTool('build_meeting_brief', '{}', context).result as {
+      source: string
+      talkingPoints: string[]
+      risks: unknown[]
+      sensitiveAssumptions: unknown[]
+    }
+    const conservative = runTool('compare_conservative', '{}', context).result as {
+      source: string
+      fundedPercent: number
+      baseFundedPercent: number
+    }
+    expect(combined.pending?.kind).toBe('save_scenario')
+    expect((combined.result as { source: string }).source).toBe('computed by the plan engine')
+    expect(brief.source).toBe('computed by the plan engine')
+    expect(brief.talkingPoints.length).toBe(3)
+    expect(brief.risks.length).toBeGreaterThan(0)
+    expect(brief.sensitiveAssumptions.length).toBeGreaterThan(0)
+    expect(conservative.source).toBe('computed by the plan engine')
+    expect(conservative.fundedPercent).toBeLessThanOrEqual(conservative.baseFundedPercent)
   }, 120_000)
 
   it('uses the practice provider without a network call', () => {

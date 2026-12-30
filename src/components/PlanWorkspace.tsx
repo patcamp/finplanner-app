@@ -883,6 +883,11 @@ export function PlanWorkspace({
           clientId={plan.household.id}
           plan={plan}
           onPlanChange={onPlanChange}
+          onOpenComparison={(scenarioId) => {
+            setTab('scenarios')
+            setCompareIds(['scenario-base', scenarioId])
+            setAssistantOpen(false)
+          }}
           onClose={() => setAssistantOpen(false)}
         />
       ) : null}
