@@ -13,6 +13,7 @@ interface FanChartProps {
   trajectory: TrajectoryPoint[]
   retirementAge?: number
   overlay?: OverlaySeries | null
+  overlays?: OverlaySeries[]
   compact?: boolean
 }
 
@@ -84,8 +85,10 @@ export function FanChart({
   trajectory,
   retirementAge,
   overlay,
+  overlays = [],
   compact = false,
 }: FanChartProps) {
+  const overlaySeries = overlay ? [overlay, ...overlays] : overlays
   const [hoverAge, setHoverAge] = useState<number | null>(null)
   const [focusMedian, setFocusMedian] = useState(false)
 
@@ -96,13 +99,13 @@ export function FanChart({
     const p90Peak = Math.max(
       ...bands.map((point) => point.p90),
       ...trajectory.map((point) => point.portfolio_value),
-      ...(overlay?.bands.map((point) => point.p90) ?? [0]),
+      ...overlaySeries.flatMap((series) => series.bands.map((point) => point.p90)),
       1,
     )
     const medianPeak = Math.max(
       ...bands.map((point) => point.p75),
       ...trajectory.map((point) => point.portfolio_value),
-      ...(overlay?.bands.map((point) => point.p75) ?? [0]),
+      ...overlaySeries.flatMap((series) => series.bands.map((point) => point.p75)),
       1,
     )
     const fullMax = niceMax(p90Peak * 1.08)
@@ -110,7 +113,7 @@ export function FanChart({
     const clipped = p90Peak > focusedMax * 1.02
     const maxValue = focusMedian ? focusedMax : fullMax
     return { minAge, maxAge, maxValue, clipped, p90Peak }
-  }, [bands, trajectory, overlay, focusMedian])
+  }, [bands, trajectory, overlaySeries, focusMedian])
 
   if (!chart || bands.length === 0) return null
 
@@ -119,7 +122,7 @@ export function FanChart({
   const ageTicks = [minAge, Math.round((minAge + maxAge) / 2), maxAge]
   const hover = hoverAge == null ? null : bands.find((point) => point.age === hoverAge) ?? null
   const hoverOverlay =
-    hoverAge == null ? null : overlay?.bands.find((point) => point.age === hoverAge) ?? null
+    hoverAge == null ? null : overlaySeries[0]?.bands.find((point) => point.age === hoverAge) ?? null
   const hoverX = hover ? xScale(hover.age, minAge, maxAge) : 0
 
   return (
@@ -182,17 +185,18 @@ export function FanChart({
           d={areaPath(bands, 'p25', 'p75', minAge, maxAge, maxValue)}
           className="fan-chart__band-inner"
         />
-        {overlay ? (
+        {overlaySeries.map((series, index) => (
           <path
+            key={series.label}
             d={linePath(
-              overlay.bands.map((point) => ({ age: point.age, value: point.p50 })),
+              series.bands.map((point) => ({ age: point.age, value: point.p50 })),
               minAge,
               maxAge,
               maxValue,
             )}
-            className="fan-chart__overlay"
+            className={`fan-chart__overlay fan-chart__overlay--${index % 3}`}
           />
-        ) : null}
+        ))}
         <path
           d={linePath(
             bands.map((point) => ({ age: point.age, value: point.p50 })),
@@ -241,7 +245,7 @@ export function FanChart({
         <div className="fan-chart__tooltip">
           Age {hover.age}: median {formatMoney(hover.p50)}, middle half {formatMoney(hover.p25)} to{' '}
           {formatMoney(hover.p75)}
-          {hoverOverlay ? ` · ${overlay?.label} median ${formatMoney(hoverOverlay.p50)}` : ''}
+          {hoverOverlay ? ` · ${overlaySeries[0]?.label} median ${formatMoney(hoverOverlay.p50)}` : ''}
         </div>
       ) : (
         <figcaption className="fan-chart__legend">

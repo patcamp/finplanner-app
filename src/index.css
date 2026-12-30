@@ -647,6 +647,66 @@ h2 {
   stroke-width: 2.5;
 }
 
+.fan-chart__overlay--1 {
+  stroke: #2f5d50;
+}
+
+.fan-chart__overlay--2 {
+  stroke: #3d4f7c;
+}
+
+.readiness {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 16px;
+}
+
+.readiness__meter {
+  height: 10px;
+  background: #e4e0d8;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.readiness__meter span {
+  display: block;
+  height: 100%;
+  background: var(--navy);
+}
+
+.scenario-picker,
+.compare-cards,
+.what-if-builder,
+.present-live {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.compare-cards article {
+  flex: 1 1 160px;
+  border: 1px solid var(--border, #ddd);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.what-if-builder label,
+.present-live label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.is-current td {
+  font-weight: 650;
+}
+
+.report-summary {
+  break-after: page;
+  page-break-after: always;
+}
+
 .fan-chart__retire,
 .fan-chart__hover {
   stroke: var(--navy);

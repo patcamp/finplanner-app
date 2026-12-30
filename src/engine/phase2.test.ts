@@ -83,4 +83,44 @@ describe('phase 2 planning accuracy', () => {
     const straightHarvest = simulatePlan(harvested, FAST)
     expect(straightHarvest.lifetime_taxes).toBe(straight.lifetime_taxes)
   })
+
+  it('keeps a proportional withdrawal path funded when assets remain', () => {
+    const plan = createHnwSamplePlan()
+    plan.withdrawals.strategy = 'proportional'
+    const result = simulatePlan(plan, { ...FAST, trials: 40 })
+    expect(result.deterministic_ending_value).toBeGreaterThan(1_000_000)
+    expect(result.lifetime_taxes).toBeGreaterThan(2_000_000)
+    expect(result.cash_flow[1]?.ending_balance ?? 0).toBeGreaterThan(1_000_000)
+  })
+
+  it('uses one current-plan baseline across strategy tables', () => {
+    const plan = createHnwSamplePlan()
+    const result = simulatePlan(plan, {
+      ...FAST,
+      trials: 40,
+      includeComparisons: true,
+    })
+    const withdrawal = result.withdrawal_comparison.find((row) => row.id === plan.withdrawals.strategy)
+    const roth = result.roth_comparison.find((row) =>
+      plan.roth_conversion.enabled ? row.id === 'roth' : row.id === 'no-roth',
+    )
+    const planning = result.planning_comparison.find((row) => row.id === 'planning-base')
+    expect(withdrawal?.name.startsWith('Current plan')).toBe(true)
+    expect(roth?.name.startsWith('Current plan')).toBe(true)
+    expect(planning?.name.startsWith('Current plan')).toBe(true)
+    expect(withdrawal?.lifetime_taxes).toBe(roth?.lifetime_taxes)
+    expect(withdrawal?.lifetime_taxes).toBe(planning?.lifetime_taxes)
+    expect(withdrawal?.lifetime_taxes).toBe(result.median_lifetime_taxes)
+    expect(withdrawal?.ending_after_tax_wealth).toBe(roth?.ending_after_tax_wealth)
+    expect(withdrawal?.ending_after_tax_wealth).toBe(planning?.ending_after_tax_wealth)
+    expect(withdrawal?.ending_after_tax_wealth).toBe(result.median_path_ending)
+    expect(withdrawal?.funded_share).toBe(roth?.funded_share)
+    expect(withdrawal?.funded_share).toBe(planning?.funded_share)
+    expect(withdrawal?.after_tax_estate_to_heirs).toBe(roth?.after_tax_estate_to_heirs)
+    expect(withdrawal?.after_tax_estate_to_heirs).toBe(planning?.after_tax_estate_to_heirs)
+    expect(withdrawal?.after_tax_estate_to_heirs).toBe(result.median_heirs)
+    const proportional = result.withdrawal_comparison.find((row) => row.id === 'proportional')
+    expect(proportional?.ending_after_tax_wealth ?? 0).toBeGreaterThan(1_000_000)
+    expect(proportional?.lifetime_taxes ?? 0).toBeGreaterThan(2_000_000)
+  }, 60_000)
 })

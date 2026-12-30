@@ -1,13 +1,16 @@
 import { createSamplePlan } from '../data/defaults'
+import { applyScenario } from './scenarios'
 import type { Plan, Scenario } from '../types/plan'
 import type { ResultSummary } from '../types/result'
 import {
   buildPlanComparisons,
+  medianPathMetrics,
   monteCarloSupportedSpending,
   simulatePlan,
   simulateScenario,
   type SimulationOptions,
 } from './simulate'
+import type { SleeveBalances } from './withdrawals'
 import type { SimulationRequest } from './worker'
 
 let worker: Worker | null = null
@@ -72,12 +75,31 @@ function runSlice(
   start: number,
   count: number,
   workerIndex: number,
-): Promise<Array<{ values: number[]; depleted: boolean }>> {
+): Promise<
+  Array<{
+    values: number[]
+    depleted: boolean
+    lifetimeTaxes?: number
+    irmaaTotal?: number
+    endingSleeves?: SleeveBalances
+  }>
+> {
   return new Promise((resolve, reject) => {
     const worker = poolWorker(workerIndex)
     const id = nextId
     nextId += 1
-    const onMessage = (event: MessageEvent<{ id: number; slices: Array<{ values: number[]; depleted: boolean }> }>) => {
+    const onMessage = (
+      event: MessageEvent<{
+        id: number
+        slices: Array<{
+          values: number[]
+          depleted: boolean
+          lifetimeTaxes?: number
+          irmaaTotal?: number
+          endingSleeves?: SleeveBalances
+        }>
+      }>,
+    ) => {
       if (event.data.id !== id) return
       worker.removeEventListener('message', onMessage)
       worker.removeEventListener('error', onError)
@@ -103,13 +125,14 @@ async function simulateWithPool(
   const seed = options?.seed ?? 20261220
   const poolSize = Math.min(4, Math.max(1, trials))
   const slice = Math.ceil(trials / poolSize)
+  const activePlan = scenario ? applyScenario(plan, scenario) : plan
   const slices = await Promise.all(
     Array.from({ length: poolSize }, (_, index) => {
       const start = index * slice
       const count = Math.max(0, Math.min(slice, trials - start))
       return count === 0
         ? Promise.resolve([])
-        : runSlice(plan, trials, seed, start, count, index)
+        : runSlice(activePlan, trials, seed, start, count, index)
     }),
   )
   const trialResults = slices.flat()
@@ -136,6 +159,9 @@ async function simulateWithPool(
     Math.max(1, trialResults.length)
   const endings = trialResults.map((trial) => trial.values.at(-1) ?? 0).sort((a, b) => a - b)
   void years
+  const median = trialResults.some((trial) => trial.lifetimeTaxes != null)
+    ? medianPathMetrics(scenario ? applyScenario(plan, scenario) : plan, trialResults)
+    : null
   const comparisons =
     !scenario && options?.includeComparisons
       ? buildPlanComparisons(plan, seed, trials, successRate)
@@ -148,6 +174,10 @@ async function simulateWithPool(
     roth_comparison: comparisons?.roth ?? summary.roth_comparison,
     planning_comparison: comparisons?.planning ?? summary.planning_comparison,
     trials: trialResults.length,
+    median_lifetime_taxes: median?.lifetime_taxes ?? summary.median_lifetime_taxes,
+    median_path_ending: median?.ending_after_tax_wealth ?? summary.median_path_ending,
+    median_irmaa: median?.irmaa_total ?? summary.median_irmaa,
+    median_heirs: median?.after_tax_estate_to_heirs ?? summary.median_heirs,
     median_ending_value: endings[Math.floor(endings.length * 0.5)] ?? 0,
     mean_ending_value: endings.reduce((sum, value) => sum + value, 0) / Math.max(1, endings.length),
     ending_range_low: bands.at(-1)?.p25 ?? 0,

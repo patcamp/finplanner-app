@@ -21,3 +21,14 @@ export function formatMoneyExact(value: number): string {
 export function formatPercent(value: number): string {
   return `${(value * 100).toFixed(1)}%`
 }
+
+export function formatSignedMoney(value: number): string {
+  if (Math.abs(value) < 1) return formatMoney(0)
+  return `${value > 0 ? '+' : '−'}${formatMoney(Math.abs(value))}`
+}
+
+export function formatSignedPoints(shareDelta: number): string {
+  const points = Math.round(shareDelta * 100)
+  if (points === 0) return '0 pts'
+  return `${points > 0 ? '+' : '−'}${Math.abs(points)} pts`
+}

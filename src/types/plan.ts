@@ -289,6 +289,7 @@ export interface Assumptions {
   sequence_stress_drawdown?: number
   sequence_stress_return?: number
   sequence_stress_start?: 'plan_start' | 'retirement'
+  opening_drawdown?: number
   behavioral_case?: BehavioralCase
   notes: string
   firm_default_flag: boolean
@@ -312,6 +313,10 @@ export interface ScenarioOverrides {
   sequence_stress_return?: number
   behavioral_case?: BehavioralCase
   retirement_state?: 'fl' | 'tx' | 'ny_nyc'
+  purchase_amount?: number
+  purchase_age?: number
+  opening_drawdown?: number
+  roth_conversion_enabled?: boolean
 }
 
 export interface Scenario {
