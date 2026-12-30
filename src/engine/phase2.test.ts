@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { createHnwSamplePlan } from '../data/defaults'
-import { clonePlan } from './scenarios'
-import { buildPlanComparisons, DEFAULT_SEED, DEFAULT_TRIALS, simulatePlan } from './simulate'
+import { applyOverrides, clonePlan, findScenario } from './scenarios'
+import {
+  buildPlanComparisons,
+  DEFAULT_SEED,
+  DEFAULT_TRIALS,
+  medianPathMetrics,
+  simulatePlan,
+} from './simulate'
 
 const FAST = {
   trials: 40,
@@ -123,4 +129,29 @@ describe('phase 2 planning accuracy', () => {
     expect(proportional?.ending_after_tax_wealth ?? 0).toBeGreaterThan(1_000_000)
     expect(proportional?.lifetime_taxes ?? 0).toBeGreaterThan(2_000_000)
   }, 60_000)
+
+  it('applies comparison what-ifs and reads a missing scenario from the defaults', () => {
+    const plan = createHnwSamplePlan()
+    plan.scenarios = plan.scenarios.filter((scenario) => scenario.id !== 'scenario-drop-25')
+    const drop = findScenario(plan, 'scenario-drop-25')
+    expect(drop.overrides.opening_drawdown).toBe(0.25)
+
+    const applied = applyOverrides(plan, {
+      opening_drawdown: 0.25,
+      purchase_amount: 1_000_000,
+      purchase_age: 68,
+      roth_conversion_enabled: false,
+    })
+    expect(applied.assumptions.opening_drawdown).toBe(0.25)
+    expect(applied.roth_conversion.enabled).toBe(false)
+    expect(applied.goals.some((goal) => goal.annual_amount === 1_000_000 && goal.start_age === 68)).toBe(true)
+
+    const base = simulatePlan(plan, FAST)
+    const dropped = simulatePlan(applied, FAST)
+    expect(dropped.deterministic_ending_value).toBeLessThan(base.deterministic_ending_value)
+    expect(medianPathMetrics(plan, []).ending_after_tax_wealth).toBe(0)
+    expect(
+      medianPathMetrics(plan, [{ values: [100, 80], lifetimeTaxes: 12 }]).lifetime_taxes,
+    ).toBe(12)
+  })
 })
