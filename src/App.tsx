@@ -9,11 +9,14 @@ import { HouseholdPage } from './components/HouseholdPage'
 import { PlanWorkspace } from './components/PlanWorkspace'
 import { PresentMode } from './components/PresentMode'
 import { ReportPage } from './components/ReportPage'
+import { SettingsPage } from './components/SettingsPage'
 import { useClientBook } from './hooks/useClientBook'
 import { useHashRoute } from './hooks/useHashRoute'
 import { useSimulation } from './hooks/useSimulation'
 
-const BASE_OPTIONS = { includeDrivers: false, includeComparisons: false, includeSupportedSpending: false } as const
+import { MEETING_BASE_OPTIONS, MEETING_SPENDING_OPTIONS } from './engine/meetingRun'
+
+const BASE_OPTIONS = MEETING_BASE_OPTIONS
 const DRIVER_OPTIONS = {
   trials: 1,
   includeDrivers: true,
@@ -21,13 +24,7 @@ const DRIVER_OPTIONS = {
   includeSupportedSpending: false,
   includeCashFlow: false,
 } as const
-const SPENDING_OPTIONS = {
-  trials: 1,
-  includeDrivers: false,
-  includeComparisons: false,
-  includeSupportedSpending: true,
-  includeCashFlow: false,
-} as const
+const SPENDING_OPTIONS = MEETING_SPENDING_OPTIONS
 
 export default function App() {
   const [route, navigate] = useHashRoute()
@@ -44,7 +41,8 @@ export default function App() {
     })
     return () => data.subscription.unsubscribe()
   }, [])
-  const clientId = route.name === 'clients' ? store.activeClient?.id ?? null : route.clientId
+  const clientId =
+    route.name === 'clients' || route.name === 'settings' ? store.activeClient?.id ?? null : route.clientId
   const client = store.book.clients.find((item) => item.id === clientId) ?? store.activeClient
   const plan = client?.plan ?? null
   const { result: headline, pending } = useSimulation(plan, undefined, BASE_OPTIONS)
@@ -67,8 +65,12 @@ export default function App() {
   const openClient = store.openClient
 
   useEffect(() => {
-    if (route.name !== 'clients' && clientId) openClient(clientId)
+    if (route.name !== 'clients' && route.name !== 'settings' && clientId) openClient(clientId)
   }, [clientId, route.name, openClient])
+
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [route])
 
   useEffect(() => {
     const labelTables = () => {
@@ -94,7 +96,7 @@ export default function App() {
     return () => observer.disconnect()
   }, [route])
 
-  const missingClient = route.name !== 'clients' && !client
+  const missingClient = route.name !== 'clients' && route.name !== 'settings' && !client
 
   const downloadExport = useCallback(() => {
     const blob = new Blob([store.exportJson()], { type: 'application/json' })
@@ -107,13 +109,25 @@ export default function App() {
   }, [store])
 
   const body = useMemo(() => {
+    if (route.name === 'settings') {
+      return (
+        <SettingsPage
+          accountLabel={accountEmail ?? undefined}
+          onSignIn={cloudConfigured() ? () => setAuthOpen(true) : undefined}
+          onSignOut={() => {
+            void getSupabase()?.auth.signOut()
+          }}
+        />
+      )
+    }
+
     if (route.name === 'clients' || missingClient || !plan || !client) {
       return (
         <ClientsPage
           clients={store.book.clients}
           onOpen={(id) => {
             store.openClient(id)
-            navigate({ name: 'plan', clientId: id })
+            navigate({ name: 'household', clientId: id })
           }}
           onCreate={() => {
             const id = store.createClient()
@@ -175,7 +189,7 @@ export default function App() {
         onReport={() => navigate({ name: 'report', clientId: client.id })}
       />
     )
-  }, [route, missingClient, plan, client, store, navigate, result, pending, spendingReady, downloadExport])
+  }, [route, missingClient, plan, client, store, navigate, result, pending, spendingReady, downloadExport, accountEmail])
 
   if (route.name === 'present' && plan && client) {
     return body
@@ -186,7 +200,12 @@ export default function App() {
       route={route}
       plan={plan}
       clientId={client?.id ?? null}
+      clients={store.book.clients}
       onNavigate={navigate}
+      onOpenClient={(id) => {
+        store.openClient(id)
+        navigate({ name: 'household', clientId: id })
+      }}
       accountLabel={accountEmail ?? undefined}
       onSignIn={cloudConfigured() ? () => setAuthOpen(true) : undefined}
       onSignOut={() => {

@@ -16,6 +16,7 @@ test('advisor can ask a what-if, confirm a scenario, and edit memory', async ({ 
     )
   })
   await page.reload()
+  await page.getByText('More actions').click()
   await page.getByRole('button', { name: 'Restore high-net-worth sample' }).click()
   await page.getByText('What moves the plan').waitFor({ timeout: 120_000 })
   await page.getByRole('button', { name: 'Assistant', exact: true }).click()

@@ -2,9 +2,13 @@ import { useMemo, useRef, useState } from 'react'
 import { householdLabel, portfolioValue, retirementSpending } from '../data/defaults'
 import { isDemonstrationPlan } from '../data/demoHouseholds'
 import { netWorthSummary } from '../engine/balanceSheet'
-import { simulatePlan } from '../engine/simulate'
-import { formatMoneyExact } from '../lib/format'
+import { attentionReasons, planningMilestones } from '../engine/bookInsights'
+import { fundedStatus } from '../engine/meetingRun'
+import { useMeetingBook } from '../hooks/useMeetingBook'
+import { formatShortDate, todayIso } from '../lib/dates'
+import { formatMoney, formatMoneyExact } from '../lib/format'
 import type { ClientRecord } from '../types/plan'
+import { Badge, Card, EmptyState, PageHeader, Skeleton, Stat } from './ui'
 
 interface ClientsPageProps {
   clients: ClientRecord[]
@@ -17,6 +21,13 @@ interface ClientsPageProps {
   onRestoreSample: () => void
   onRestoreHnwSample: () => void
   onLoadDemoBook: () => void
+}
+
+function toneFor(rate: number): 'good' | 'watch' | 'alert' {
+  const status = fundedStatus(rate)
+  if (status === 'On track') return 'good'
+  if (status === 'Watch') return 'watch'
+  return 'alert'
 }
 
 export function ClientsPage({
@@ -34,128 +45,229 @@ export function ClientsPage({
   const fileRef = useRef<HTMLInputElement>(null)
   const [pendingDelete, setPendingDelete] = useState<ClientRecord | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
-  const readiness = useMemo(() => {
-    const next: Record<string, number> = {}
-    for (const client of clients) {
-      const summary = simulatePlan(client.plan, {
-        trials: 40,
-        includeDrivers: false,
-        includeSupportedSpending: false,
-        includeComparisons: false,
-        includeCashFlow: false,
-      })
-      next[client.id] = summary.success_rate
-    }
-    return next
-  }, [clients])
+  const figuresFor = useMeetingBook(clients)
+  const today = todayIso()
 
   const investable = clients.reduce((sum, client) => sum + portfolioValue(client.plan), 0)
-  const attention = clients.filter((client) => (readiness[client.id] ?? 1) < 0.9)
   const upcoming = [...clients]
-    .filter((client) => client.plan.household.meeting_date)
+    .filter((client) => (client.plan.household.meeting_date ?? '') >= today)
     .sort((a, b) => (a.plan.household.meeting_date ?? '').localeCompare(b.plan.household.meeting_date ?? ''))
-    .slice(0, 4)
-  const recent = [...clients]
-    .sort((a, b) => b.plan.updated_at.localeCompare(a.plan.updated_at))
-    .slice(0, 4)
+  const overdue = [...clients]
+    .filter((client) => {
+      const meeting = client.plan.household.meeting_date
+      return Boolean(meeting && meeting < today)
+    })
+    .sort((a, b) => (a.plan.household.meeting_date ?? '').localeCompare(b.plan.household.meeting_date ?? ''))
+  const recent = [...clients].sort((a, b) => b.plan.updated_at.localeCompare(a.plan.updated_at)).slice(0, 4)
+
+  const attention = useMemo(() => {
+    return clients
+      .map((client) => {
+        const figures = figuresFor(client.plan)
+        return {
+          client,
+          reasons: attentionReasons(client.plan, figures?.successRate ?? null, today),
+        }
+      })
+      .filter((row) => row.reasons.length > 0)
+  }, [clients, figuresFor, today])
+
+  const distribution = { onTrack: 0, watch: 0, attention: 0, pending: 0 }
+  for (const client of clients) {
+    const figures = figuresFor(client.plan)
+    if (!figures) distribution.pending += 1
+    else if (figures.successRate >= 0.9) distribution.onTrack += 1
+    else if (figures.successRate >= 0.8) distribution.watch += 1
+    else distribution.attention += 1
+  }
+
+  const milestones = clients.flatMap((client) =>
+    planningMilestones(client.plan).slice(0, 2).map((item) => ({ client, item })),
+  ).slice(0, 6)
 
   return (
     <div className="page">
-      <div className="page__header">
-        <div>
-          <p className="eyebrow">Advisor dashboard</p>
-          <h1>Clients</h1>
-          <p className="lede">
-            Demonstration households use synthetic figures. Open a household to prepare the meeting.
-            Work stays in this browser unless an advisor is signed in.
-          </p>
-        </div>
-        <div className="page__actions">
-          <button type="button" className="ghost-button" onClick={onRestoreSample}>
-            Restore sample couple
-          </button>
-          <button type="button" className="ghost-button" onClick={onRestoreHnwSample}>
-            Restore high-net-worth sample
-          </button>
-          <button type="button" className="ghost-button" onClick={onLoadDemoBook}>
-            Load demonstration book
-          </button>
-          <button type="button" className="ghost-button" onClick={onExport}>
-            Export JSON
-          </button>
-          <button
-            type="button"
-            className="ghost-button"
-            onClick={() => fileRef.current?.click()}
-          >
-            Import JSON
-          </button>
-          <button type="button" className="solid-button" onClick={onCreate}>
-            New household
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="application/json"
-            hidden
-            onChange={async (event) => {
-              const file = event.target.files?.[0]
-              event.target.value = ''
-              if (!file) return
-              try {
-                onImport(await file.text())
-                setImportError(null)
-              } catch (error) {
-                setImportError(error instanceof Error ? error.message : 'Import failed.')
+      <PageHeader
+        eyebrow="Advisor dashboard"
+        title="Book"
+        description="Demonstration households use synthetic figures. Open a household to prepare the meeting."
+        actions={
+          <>
+            <button type="button" className="solid-button" onClick={onCreate}>
+              New household
+            </button>
+            <details className="more-menu" onClick={(event) => {
+              const target = event.target
+              if (target instanceof HTMLElement && target.closest('button')) {
+                event.currentTarget.open = false
               }
-            }}
-          />
-        </div>
-      </div>
+            }}>
+              <summary>More actions</summary>
+              <div className="more-menu__panel">
+                <button type="button" className="ghost-button" onClick={onRestoreSample}>
+                  Restore sample couple
+                </button>
+                <button type="button" className="ghost-button" onClick={onRestoreHnwSample}>
+                  Restore high-net-worth sample
+                </button>
+                <button type="button" className="ghost-button" onClick={onLoadDemoBook}>
+                  Load demonstration book
+                </button>
+                <button type="button" className="ghost-button" onClick={onExport}>
+                  Export JSON
+                </button>
+                <button type="button" className="ghost-button" onClick={() => fileRef.current?.click()}>
+                  Import JSON
+                </button>
+              </div>
+            </details>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/json"
+              hidden
+              onChange={async (event) => {
+                const file = event.target.files?.[0]
+                event.target.value = ''
+                if (!file) return
+                try {
+                  onImport(await file.text())
+                  setImportError(null)
+                } catch (error) {
+                  setImportError(error instanceof Error ? error.message : 'Import failed.')
+                }
+              }}
+            />
+          </>
+        }
+      />
 
       {importError ? <p className="form-error">{importError}</p> : null}
 
       <section className="dashboard-grid" aria-label="Book summary">
-        <article className="dashboard-card">
-          <p className="eyebrow">Households</p>
-          <p className="metric">{clients.length}</p>
-        </article>
-        <article className="dashboard-card">
-          <p className="eyebrow">Investable assets</p>
-          <p className="metric">{formatMoneyExact(investable)}</p>
-        </article>
-        <article className="dashboard-card">
-          <p className="eyebrow">Need attention</p>
-          <p className="metric">{attention.length}</p>
-          <p className="rail-note">Funded share under 90% on a 40-path planning estimate.</p>
-        </article>
-        <article className="dashboard-card">
+        <Stat label="Households" value={clients.length} />
+        <Stat label="Investable assets" value={formatMoney(investable)} />
+        <Stat label="Needs attention" value={attention.length} hint="Households with a planning flag and the reason." />
+      </section>
+
+      <div className="dashboard-grid">
+        <Card label="Funded status">
+          <p className="eyebrow">Funded status</p>
+          <div className="stack-chart" role="img" aria-label="Funded status distribution">
+            {(
+              [
+                ['On track', distribution.onTrack],
+                ['Watch', distribution.watch],
+                ['Needs attention', distribution.attention],
+              ] as const
+            ).map(([label, count]) => (
+              <div key={label} className="stack-chart__row">
+                <span>{label}</span>
+                <span className="stack-chart__track">
+                  <span
+                    className="stack-chart__fill"
+                    style={{ width: `${clients.length ? (count / clients.length) * 100 : 0}%` }}
+                  />
+                </span>
+                <span className="num">{count}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
+        <Card label="AUM by household">
+          <p className="eyebrow">AUM by household</p>
+          <div className="stack-chart" role="img" aria-label="Investable assets by household">
+            {clients.map((client) => {
+              const value = portfolioValue(client.plan)
+              const max = Math.max(1, ...clients.map((item) => portfolioValue(item.plan)))
+              return (
+                <div key={client.id} className="stack-chart__row">
+                  <span>{householdLabel(client.plan)}</span>
+                  <span className="stack-chart__track">
+                    <span className="stack-chart__fill" style={{ width: `${(value / max) * 100}%` }} />
+                  </span>
+                  <span className="num">{formatMoney(value)}</span>
+                </div>
+              )
+            })}
+          </div>
+        </Card>
+        <Card label="Needs attention">
+          <p className="eyebrow">Needs attention</p>
+          {attention.length === 0 ? (
+            <EmptyState title="No flags" detail="No household currently has a planning flag." />
+          ) : (
+            <ul className="dashboard-list">
+              {attention.map(({ client, reasons }) => (
+                <li key={client.id}>
+                  <button type="button" className="text-button" onClick={() => onOpen(client.id)}>
+                    {householdLabel(client.plan)}
+                  </button>
+                  <span>{reasons.join(' · ')}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+
+      <div className="dashboard-grid">
+        <Card label="Upcoming meetings">
           <p className="eyebrow">Upcoming meetings</p>
+          {upcoming.length === 0 ? <EmptyState title="None scheduled" detail="No meeting is dated after today." /> : null}
           <ul className="dashboard-list">
             {upcoming.map((client) => (
               <li key={client.id}>
                 <button type="button" className="text-button" onClick={() => onOpen(client.id)}>
                   {householdLabel(client.plan)}
                 </button>
-                <span>{client.plan.household.meeting_date}</span>
+                <span>{formatShortDate(client.plan.household.meeting_date)}</span>
               </li>
             ))}
           </ul>
-        </article>
-        <article className="dashboard-card">
-          <p className="eyebrow">Recently updated</p>
+        </Card>
+        <Card label="Overdue follow-ups">
+          <p className="eyebrow">Overdue follow-ups</p>
+          {overdue.length === 0 ? <EmptyState title="None overdue" detail="No follow-up is past its meeting date." /> : null}
           <ul className="dashboard-list">
-            {recent.map((client) => (
+            {overdue.map((client) => (
               <li key={client.id}>
                 <button type="button" className="text-button" onClick={() => onOpen(client.id)}>
                   {householdLabel(client.plan)}
                 </button>
-                <span>{client.plan.updated_at.slice(0, 10)}</span>
+                <span>{formatShortDate(client.plan.household.meeting_date)}</span>
               </li>
             ))}
           </ul>
-        </article>
-      </section>
+        </Card>
+        <Card label="Milestones">
+          <p className="eyebrow">Milestones</p>
+          <ul className="dashboard-list">
+            {milestones.map(({ client, item }) => (
+              <li key={`${client.id}-${item}`}>
+                <button type="button" className="text-button" onClick={() => onOpen(client.id)}>
+                  {householdLabel(client.plan)}
+                </button>
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </div>
+
+      <Card label="Recent activity">
+        <p className="eyebrow">Recent activity</p>
+        <ul className="dashboard-list">
+          {recent.map((client) => (
+            <li key={client.id}>
+              <button type="button" className="text-button" onClick={() => onOpen(client.id)}>
+                {householdLabel(client.plan)}
+              </button>
+              <span>{formatShortDate(client.plan.updated_at.slice(0, 10))}</span>
+            </li>
+          ))}
+        </ul>
+      </Card>
 
       <div className="client-table-wrap">
         <table className="data-table">
@@ -164,9 +276,10 @@ export function ClientsPage({
               <th>Household</th>
               <th>Meeting</th>
               <th>Ages</th>
-              <th>Investable assets</th>
-              <th>Net worth</th>
-              <th>Spending goal</th>
+              <th className="num">Investable assets</th>
+              <th className="num">Net worth</th>
+              <th className="num">Spending goal</th>
+              <th className="num">Supported spending</th>
               <th></th>
             </tr>
           </thead>
@@ -174,45 +287,41 @@ export function ClientsPage({
             {clients.map((client) => {
               const primary = client.plan.household.members.find((member) => member.role === 'primary')
               const partner = client.plan.household.members.find((member) => member.role === 'partner')
+              const figures = figuresFor(client.plan)
               return (
                 <tr key={client.id}>
                   <td>
-                    <button
-                      type="button"
-                      className="text-button"
-                      onClick={() => onOpen(client.id)}
-                    >
+                    <button type="button" className="text-button" onClick={() => onOpen(client.id)}>
                       {householdLabel(client.plan)}
                     </button>
                     {isDemonstrationPlan(client.plan) ? <span className="demo-label">Demonstration</span> : null}
-                    {readiness[client.id] != null ? (
-                      <span className="rail-note"> {Math.round(readiness[client.id] * 100)}% funded</span>
-                    ) : null}
+                    {figures ? (
+                      <Badge tone={toneFor(figures.successRate)}>
+                        {fundedStatus(figures.successRate)} · {Math.round(figures.successRate * 100)}%
+                      </Badge>
+                    ) : (
+                      <Skeleton label="Loading funded status" />
+                    )}
                   </td>
-                  <td>{client.plan.household.meeting_date ?? '—'}</td>
+                  <td>{formatShortDate(client.plan.household.meeting_date) || '—'}</td>
                   <td>
                     {primary?.current_age ?? '—'}
                     {partner ? ` / ${partner.current_age}` : ''}
                   </td>
-                  <td>{formatMoneyExact(portfolioValue(client.plan))}</td>
-                  <td>{formatMoneyExact(netWorthSummary(client.plan).netWorth)}</td>
-                  <td>{formatMoneyExact(retirementSpending(client.plan))}</td>
+                  <td className="num">{formatMoneyExact(portfolioValue(client.plan))}</td>
+                  <td className="num">{formatMoneyExact(netWorthSummary(client.plan).netWorth)}</td>
+                  <td className="num">{formatMoneyExact(retirementSpending(client.plan))}</td>
+                  <td className="num" data-testid={`dashboard-spending-${client.id}`}>
+                    {figures ? formatMoneyExact(figures.supportedSpending) : <Skeleton label="Loading supported spending" />}
+                  </td>
                   <td className="row-actions">
                     <button type="button" className="ghost-button" onClick={() => onOpen(client.id)}>
                       Open
                     </button>
-                    <button
-                      type="button"
-                      className="ghost-button"
-                      onClick={() => onDuplicate(client.id)}
-                    >
+                    <button type="button" className="ghost-button" onClick={() => onDuplicate(client.id)}>
                       Duplicate
                     </button>
-                    <button
-                      type="button"
-                      className="ghost-button"
-                      onClick={() => setPendingDelete(client)}
-                    >
+                    <button type="button" className="ghost-button" onClick={() => setPendingDelete(client)}>
                       Delete
                     </button>
                   </td>
@@ -228,15 +337,10 @@ export function ClientsPage({
           <div className="modal__card">
             <h2 id="delete-title">Delete this household?</h2>
             <p>
-              {householdLabel(pendingDelete.plan)} and its saved scenarios will be removed
-              from this browser.
+              {householdLabel(pendingDelete.plan)} and its saved scenarios will be removed from this browser.
             </p>
             <div className="page__actions">
-              <button
-                type="button"
-                className="ghost-button"
-                onClick={() => setPendingDelete(null)}
-              >
+              <button type="button" className="ghost-button" onClick={() => setPendingDelete(null)}>
                 Cancel
               </button>
               <button

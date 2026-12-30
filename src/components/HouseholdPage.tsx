@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { loadMeetingFigures, type MeetingFigures } from '../engine/meetingRun'
+import { HouseholdOverview } from './HouseholdOverview'
 import { RISK_MODELS } from '../data/allocation'
 import { partnerMember, primaryMember } from '../data/defaults'
 import { netWorthSummary } from '../engine/balanceSheet'
@@ -71,12 +73,25 @@ const INCOME_TYPES: Array<{ type: IncomeType; label: string }> = [
 
 export function HouseholdPage({ plan, onPlanChange }: HouseholdPageProps) {
   const [tab, setTab] = useState<SetupTab>('balance')
+  const [figures, setFigures] = useState<MeetingFigures | null>(null)
   const primary = primaryMember(plan)
   const partner = partnerMember(plan)
   const sheet = netWorthSummary(plan)
 
+  useEffect(() => {
+    let cancelled = false
+    setFigures(null)
+    void loadMeetingFigures(plan).then((next) => {
+      if (!cancelled) setFigures(next)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [plan])
+
   return (
     <div className="page">
+      <HouseholdOverview plan={plan} figures={figures} />
       <div className="page__header">
         <div>
           <p className="eyebrow">Setup</p>

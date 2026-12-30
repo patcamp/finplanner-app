@@ -25,6 +25,7 @@ try {
   await page.goto('http://127.0.0.1:4173/#/clients', { waitUntil: 'networkidle' })
   await page.evaluate(() => localStorage.clear())
   await page.reload({ waitUntil: 'networkidle' })
+  await page.getByText('More actions').click()
   await page.getByRole('button', { name: 'Restore high-net-worth sample' }).waitFor()
   await page.waitForTimeout(400)
   const start = Date.now()

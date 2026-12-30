@@ -331,6 +331,9 @@ export function PlanWorkspace({
             <>
               <p className="eyebrow">Base plan · {basisLabel}</p>
               <h2 className="headline">{result.primary_outcome}</h2>
+              <p className="funded-line" data-testid="plan-funded-share">
+                {Math.round(result.success_rate * 100)}% funded
+              </p>
               <div className="headline-metrics">
                 <div>
                   <p className="eyebrow">Supported spending</p>

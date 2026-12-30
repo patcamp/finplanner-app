@@ -13,6 +13,7 @@ async function openSample(page: Page) {
   await page.goto('/#/clients')
   await page.evaluate(() => localStorage.clear())
   await page.reload()
+  await page.getByText('More actions').click()
   await page.getByRole('button', { name: 'Restore high-net-worth sample' }).click()
   await page.getByTestId('plan-supported-spending').waitFor({ timeout: 120_000 })
 }
