@@ -6,6 +6,7 @@ import {
   retirementGoal,
   retirementSpending,
 } from '../data/defaults'
+import { fundedStatus } from '../engine/meetingRun'
 import { simulatePlanAsync } from '../engine/simulateClient'
 import { formatMeetingDate } from '../lib/dates'
 import { formatMoney, formatPercent, formatSignedPoints } from '../lib/format'
@@ -14,6 +15,7 @@ import { setRetirementAge, setRetirementSpending } from '../state/planUpdates'
 import type { Plan } from '../types/plan'
 import type { ResultSummary } from '../types/result'
 import { AssistantPanel } from './AssistantPanel'
+import { Badge } from './ui'
 import { FanChart } from './FanChart'
 
 interface PresentModeProps {
@@ -44,6 +46,9 @@ export function PresentMode({ plan, baseResult, spendingReady, onPlanChange, onE
   const shown = baseResult
   const goal = retirementGoal(plan)
   const member = primaryMember(plan)
+  const fundedPercent = shown ? Math.round(shown.success_rate * 100) : 0
+  const status = shown ? fundedStatus(shown.success_rate) : 'Watch'
+  const statusTone = status === 'On track' ? 'good' : status === 'Watch' ? 'watch' : 'alert'
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -110,8 +115,12 @@ export function PresentMode({ plan, baseResult, spendingReady, onPlanChange, onE
         <header className="present__header">
           <div>
             <p className="eyebrow">Planning conversation</p>
-            <p className="present__client">{householdLabel(plan)}</p>
-            <p className="muted">{formatMeetingDate(plan.household.meeting_date)}</p>
+            {stepIndex === 0 ? null : (
+              <>
+                <p className="present__client">{householdLabel(plan)}</p>
+                <p className="muted">{formatMeetingDate(plan.household.meeting_date)}</p>
+              </>
+            )}
           </div>
           <div className="present__actions no-print">
             <button
@@ -137,34 +146,56 @@ export function PresentMode({ plan, baseResult, spendingReady, onPlanChange, onE
           </div>
         </header>
 
-        <div className="present__grid">
-          <div>
-            <p className="eyebrow">
-              {SLIDES[stepIndex]} · {plan.tax.display_basis === 'before_tax' ? 'Before tax' : 'After tax'}
-            </p>
+        <div className={`present__grid${stepIndex === 0 ? ' present__grid--title' : ''}`}>
+          <div className="present__body">
+            {stepIndex === 0 ? null : (
+              <p className="eyebrow">
+                {SLIDES[stepIndex]} · {plan.tax.display_basis === 'before_tax' ? 'Before tax' : 'After tax'}
+              </p>
+            )}
 
             {stepIndex === 0 ? (
-              <>
+              <div className="present-title">
+                <p className="eyebrow">Planning conversation</p>
                 <h1>{householdLabel(plan)}</h1>
-                <p className="support-copy">
-                  {member.name}, age {member.current_age}. Plan through age {shown.planning_horizon_age}.
-                  Meeting {formatMeetingDate(plan.household.meeting_date)}.
-                </p>
-                <div className="metric-grid">
+                <p className="present-title__date">{formatMeetingDate(plan.household.meeting_date)}</p>
+                <p className="present-title__goal">{goal?.name ?? 'Retirement lifestyle'}</p>
+                <div className="present-kpis">
                   <div>
                     <p className="eyebrow">Net worth</p>
                     <p className="metric">{formatMoney(shown.net_worth.netWorth)}</p>
                   </div>
                   <div>
-                    <p className="eyebrow">Retirement age</p>
-                    <p className="metric metric--secondary">{member.retirement_age}</p>
+                    <p className="eyebrow">Funded status</p>
+                    <p className="metric">
+                      <Badge tone={statusTone}>
+                        <span className="present-badge">{status} · {fundedPercent}%</span>
+                      </Badge>
+                    </p>
                   </div>
                   <div>
-                    <p className="eyebrow">Spending goal</p>
-                    <p className="metric metric--secondary">{formatMoney(shown.goal_annual_spending)}</p>
+                    <p className="eyebrow">Supported spending</p>
+                    <p className="metric" data-testid="present-supported-spending">
+                      {spendingReady ? (
+                        <>
+                          {supportedSpendingLabel(
+                            shown.supported_annual_spending,
+                            shown.supported_spending_above_bound,
+                            shown.supported_spending_bound,
+                          )}
+                          <span> vs {formatMoney(shown.goal_annual_spending)} goal</span>
+                        </>
+                      ) : (
+                        <span className="metric-skeleton">Calculating supported spending…</span>
+                      )}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="eyebrow">Plan through</p>
+                    <p className="metric">Age {shown.planning_horizon_age}</p>
                   </div>
                 </div>
-              </>
+              </div>
             ) : null}
 
             {stepIndex === 1 ? (
@@ -191,6 +222,11 @@ export function PresentMode({ plan, baseResult, spendingReady, onPlanChange, onE
                   </div>
                   <p>{Math.round(shown.success_rate * 100)}% of paths stay funded.</p>
                 </div>
+                <FanChart
+                  bands={shown.confidence_band}
+                  trajectory={shown.trajectory}
+                  retirementAge={shown.retirement_age}
+                />
               </>
             ) : null}
 
@@ -201,7 +237,6 @@ export function PresentMode({ plan, baseResult, spendingReady, onPlanChange, onE
                   bands={shown.confidence_band}
                   trajectory={shown.trajectory}
                   retirementAge={shown.retirement_age}
-                  compact
                 />
                 <p className="support-copy">
                   Median ending wealth {formatMoney(shown.median_path_ending)}. The middle half ends
@@ -249,7 +284,6 @@ export function PresentMode({ plan, baseResult, spendingReady, onPlanChange, onE
                       trajectory={shown.trajectory}
                       retirementAge={shown.retirement_age}
                       overlay={{ label: 'Live scenario', bands: liveResult.confidence_band }}
-                      compact
                     />
                     <button
                       type="button"
@@ -292,54 +326,49 @@ export function PresentMode({ plan, baseResult, spendingReady, onPlanChange, onE
                     trajectory={shown.trajectory}
                     retirementAge={shown.retirement_age}
                     overlay={{ label: 'Retire 2 years earlier', bands: compareResult.confidence_band }}
-                    compact
                   />
                 ) : null}
               </>
             ) : null}
 
             {stepIndex === 5 ? (
-              <>
+              <div className="present-title">
                 <h1>Where this leaves the household</h1>
                 <p className="headline">{shown.primary_outcome}</p>
-                <p className="support-copy">
-                  Supported spending{' '}
-                  {supportedSpendingLabel(
-                    shown.supported_annual_spending,
-                    shown.supported_spending_above_bound,
-                    shown.supported_spending_bound,
-                  )}{' '}
-                  a year, against a {formatMoney(shown.goal_annual_spending)} goal. Median lifetime
-                  taxes {formatMoney(shown.median_lifetime_taxes)}. Median amount to heirs{' '}
-                  {formatMoney(shown.median_heirs)}.
-                </p>
-                <p className="assumption-note">
-                  Illustrative real return {formatPercent(plan.assumptions.real_return)}. These figures
-                  are a planning conversation, not tax or legal advice.
-                </p>
-              </>
+                <div className="present-kpis">
+                  <div>
+                    <p className="eyebrow">Supported spending</p>
+                    <p className="metric">
+                      {supportedSpendingLabel(
+                        shown.supported_annual_spending,
+                        shown.supported_spending_above_bound,
+                        shown.supported_spending_bound,
+                      )}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="eyebrow">Spending goal</p>
+                    <p className="metric">{formatMoney(shown.goal_annual_spending)}</p>
+                  </div>
+                  <div>
+                    <p className="eyebrow">Median lifetime taxes</p>
+                    <p className="metric">{formatMoney(shown.median_lifetime_taxes)}</p>
+                  </div>
+                  <div>
+                    <p className="eyebrow">Median to heirs</p>
+                    <p className="metric">{formatMoney(shown.median_heirs)}</p>
+                  </div>
+                </div>
+              </div>
             ) : null}
           </div>
-          <aside className="present__side">
-            <div>
-              <p className="eyebrow">Illustrative real return</p>
-              <strong>{formatPercent(plan.assumptions.real_return)}</strong>
-            </div>
-            <div>
-              <p className="eyebrow">Net worth</p>
-              <strong>{formatMoney(shown.net_worth.netWorth)}</strong>
-            </div>
-            <div>
-              <p className="eyebrow">Plan through</p>
-              <strong>Age {shown.planning_horizon_age}</strong>
-            </div>
-            <p className="assumption-note">{REAL_RETURN_EXPLANATION}</p>
-            <p className="rail-note">
-              Slide {stepIndex + 1} of {SLIDES.length}. Use arrow keys or swipe. Illustrative, not tax
-              or legal advice.
-            </p>
-          </aside>
         </div>
+        <footer className="present__footer">
+          <span>
+            Slide {stepIndex + 1} of {SLIDES.length}. Illustrative real return{' '}
+            {formatPercent(plan.assumptions.real_return)}. {REAL_RETURN_EXPLANATION}
+          </span>
+        </footer>
       </div>
       {assistantOpen ? (
         <AssistantPanel

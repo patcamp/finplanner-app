@@ -981,14 +981,86 @@ h2 {
 }
 
 .present__grid {
-  grid-template-columns: minmax(0, 1.6fr) minmax(240px, 0.7fr);
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   flex: 1;
   margin-top: 8px;
 }
 
+.present__body {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.present-title {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 8px 8px;
+}
+
+.present-title h1 {
+  font-size: clamp(36px, 4.4vw, 64px);
+  line-height: 1.05;
+  margin: 0;
+}
+
+.present-title__date {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 20px;
+}
+
+.present-title__goal {
+  margin: 4px 0 12px;
+  font-size: clamp(22px, 2.2vw, 32px);
+  color: var(--navy);
+}
+
+.present-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.present-kpis .metric {
+  font-size: clamp(28px, 3vw, 42px);
+}
+
+.present-kpis .metric span {
+  display: block;
+  margin-top: 4px;
+  font-size: 16px;
+  color: var(--text-secondary);
+}
+
+.present__footer {
+  margin-top: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.present .fan-chart svg {
+  max-height: min(38vh, 340px);
+}
+
+.present-kpis .ui-badge {
+  margin-left: 0;
+  padding: 8px 14px;
+}
+
+.present-badge {
+  font-size: 22px;
+  font-weight: 700;
+}
+
 .present h1 {
-  font-size: 28px;
+  font-size: 32px;
   margin: 4px 0 8px;
 }
 
@@ -1103,6 +1175,7 @@ h2 {
   .workspace__main { order: -1; }
   .workspace__rail, .workspace__main { overflow: visible; }
   .headline { font-size: 24px; }
+  .present-kpis { grid-template-columns: 1fr 1fr; }
   .headline-metrics, .compare-grid, .present__grid, .report__split, .timeline__axis, .timeline__row {
     grid-template-columns: 1fr;
   }
