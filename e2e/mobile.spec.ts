@@ -45,6 +45,7 @@ test('mobile routes stay within the viewport and pass axe', async ({ page }) => 
   const planSpending = (await page.getByTestId('plan-supported-spending').innerText()).replace(/\s*\/ year\s*/, '').trim()
   expect(planSpending).not.toBe('$0')
   await page.goto(`/#/clients/${clientId}/present`)
+  await page.getByRole('button', { name: 'Next' }).click()
   await expect(page.getByTestId('present-supported-spending')).not.toContainText('Calculating', { timeout: 120_000 })
   const presentSpending = (await page.getByTestId('present-supported-spending').innerText()).replace(/\s*\/ year supported\s*/, '').trim()
   expect(presentSpending).toBe(planSpending)
