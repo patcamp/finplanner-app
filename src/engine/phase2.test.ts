@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createHnwSamplePlan } from '../data/defaults'
 import { clonePlan } from './scenarios'
-import { DEFAULT_SEED, DEFAULT_TRIALS, simulatePlan } from './simulate'
+import { buildPlanComparisons, DEFAULT_SEED, DEFAULT_TRIALS, simulatePlan } from './simulate'
 
 const FAST = {
   trials: 40,
@@ -28,6 +28,12 @@ describe('phase 2 planning accuracy', () => {
     expect(result.seed).toBe(DEFAULT_SEED)
     expect(current?.funded_share).toBe(result.success_rate)
     expect(planningBase?.funded_share).toBe(result.success_rate)
+
+    const aligned = buildPlanComparisons(plan, DEFAULT_SEED, 40, result.success_rate)
+    const currentAligned = aligned.withdrawal.find((row) => row.id === plan.withdrawals.strategy)
+    const planningAligned = aligned.planning.find((row) => row.id === 'planning-base')
+    expect(currentAligned?.funded_share).toBe(result.success_rate)
+    expect(planningAligned?.funded_share).toBe(result.success_rate)
   }, 120_000)
 
   it('keeps the portfolio return constant when asset location is on', () => {
