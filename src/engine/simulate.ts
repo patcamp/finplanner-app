@@ -1157,12 +1157,28 @@ export function monteCarloSupportedSpending(
   }
 
   const amount = Math.round(low / 1000) * 1000
+  const confirmTrials = Math.max(trials, 200)
+  const confirmMatrix = buildReturnMatrix(
+    years,
+    confirmTrials,
+    seed,
+    inputs.assumptions.real_return,
+    inputs.assumptions.volatility,
+  )
+  const confirmShare = (candidate: number) => {
+    setRetirementSpending(spendingPlan, candidate)
+    return successRateOf(runTrialsFromMatrix(resolveInputs(spendingPlan), confirmMatrix))
+  }
+  let confirmed = amount
+  if (confirmShare(confirmed) < TARGET_FUNDED_SHARE) {
+    confirmed = Math.max(0, confirmed - 10000)
+  }
   return {
-    amount,
+    amount: confirmed,
     above_bound: false,
     bound: SUPPORTED_SPENDING_BOUND,
     target_funded_share: TARGET_FUNDED_SHARE,
-    funded_share_at_amount: shareAt(amount),
+    funded_share_at_amount: confirmShare(confirmed),
   }
 }
 
@@ -1573,7 +1589,7 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
   const meanEnding =
     endings.reduce((sum, value) => sum + value, 0) / Math.max(1, endings.length)
   const supported = includeSupportedSpending
-    ? monteCarloSupportedSpending(inputs.plan, { trials: Math.min(trials, 200), seed })
+    ? monteCarloSupportedSpending(inputs.plan, { trials: 80, seed })
     : {
         amount: 0,
         above_bound: false,
