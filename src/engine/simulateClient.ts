@@ -1,6 +1,11 @@
 import type { Plan, Scenario } from '../types/plan'
 import type { ResultSummary } from '../types/result'
-import { simulatePlan, simulateScenario, type SimulationOptions } from './simulate'
+import {
+  monteCarloSupportedSpending,
+  simulatePlan,
+  simulateScenario,
+  type SimulationOptions,
+} from './simulate'
 import type { SimulationRequest } from './worker'
 
 let worker: Worker | null = null
@@ -34,6 +39,97 @@ function getWorker(): Worker | null {
   }
 }
 
+const trialPool: Worker[] = []
+
+function poolWorker(index: number): Worker {
+  const existing = trialPool[index]
+  if (existing) return existing
+  const worker = new Worker(new URL('./trialWorker.ts', import.meta.url), { type: 'module' })
+  trialPool[index] = worker
+  return worker
+}
+
+function runSlice(
+  plan: Plan,
+  trials: number,
+  seed: number,
+  start: number,
+  count: number,
+  workerIndex: number,
+): Promise<Array<{ values: number[]; depleted: boolean }>> {
+  return new Promise((resolve, reject) => {
+    const worker = poolWorker(workerIndex)
+    const onMessage = (event: MessageEvent<Array<{ values: number[]; depleted: boolean }>>) => {
+      worker.removeEventListener('message', onMessage)
+      worker.removeEventListener('error', onError)
+      resolve(event.data)
+    }
+    const onError = () => {
+      worker.removeEventListener('message', onMessage)
+      worker.removeEventListener('error', onError)
+      reject(new Error('Trial worker failed'))
+    }
+    worker.addEventListener('message', onMessage)
+    worker.addEventListener('error', onError)
+    worker.postMessage({ plan, trials, seed, start, count })
+  })
+}
+
+async function simulateWithPool(
+  plan: Plan,
+  options: SimulationOptions | undefined,
+  scenario: Scenario | undefined,
+): Promise<ResultSummary> {
+  const trials = options?.trials ?? 1000
+  const seed = options?.seed ?? 20261220
+  const poolSize = Math.min(4, Math.max(1, trials))
+  const slice = Math.ceil(trials / poolSize)
+  const slices = await Promise.all(
+    Array.from({ length: poolSize }, (_, index) => {
+      const start = index * slice
+      const count = Math.max(0, Math.min(slice, trials - start))
+      return count === 0
+        ? Promise.resolve([])
+        : runSlice(plan, trials, seed, start, count, index)
+    }),
+  )
+  const trialResults = slices.flat()
+  const summary = scenario
+    ? simulateScenario(plan, scenario, { ...options, trials: 1, includeDrivers: false })
+    : simulatePlan(plan, { ...options, trials: 1, includeDrivers: false })
+  const years = summary.confidence_band.length
+  const bands = summary.confidence_band.map((point, yearIndex) => {
+    const column = trialResults
+      .map((trial) => trial.values[yearIndex] ?? 0)
+      .sort((a, b) => a - b)
+    const at = (p: number) => column[Math.min(column.length - 1, Math.floor((column.length - 1) * p))] ?? 0
+    return {
+      ...point,
+      p10: at(0.1),
+      p25: at(0.25),
+      p50: at(0.5),
+      p75: at(0.75),
+      p90: at(0.9),
+    }
+  })
+  const successRate =
+    trialResults.filter((trial) => !trial.depleted && (trial.values.at(-1) ?? 0) > 0).length /
+    Math.max(1, trialResults.length)
+  const endings = trialResults.map((trial) => trial.values.at(-1) ?? 0).sort((a, b) => a - b)
+  void years
+  return {
+    ...summary,
+    confidence_band: bands,
+    success_rate: successRate,
+    trials: trialResults.length,
+    median_ending_value: endings[Math.floor(endings.length * 0.5)] ?? 0,
+    mean_ending_value: endings.reduce((sum, value) => sum + value, 0) / Math.max(1, endings.length),
+    ending_range_low: bands.at(-1)?.p25 ?? 0,
+    ending_range_high: bands.at(-1)?.p75 ?? 0,
+    primary_outcome: `Funded through age ${summary.planning_horizon_age} in ${Math.round(successRate * 100)}% of paths.`,
+  }
+}
+
 export function simulatePlanAsync(
   plan: Plan,
   options?: SimulationOptions,
@@ -43,6 +139,55 @@ export function simulatePlanAsync(
     Promise.resolve(
       scenario ? simulateScenario(plan, scenario, options) : simulatePlan(plan, options),
     )
+  if (typeof Worker !== 'undefined' && (options?.trials ?? 1000) >= 200) {
+    return simulateWithPool(plan, { ...options, includeDrivers: false }, scenario)
+      .then(async (summary) => {
+        if (!options?.includeDrivers) return summary
+        const driverSummary = await new Promise<ResultSummary>((resolve, reject) => {
+          const instance = getWorker()
+          if (!instance) {
+            resolve(
+              simulatePlan(plan, {
+                ...options,
+                trials: 1,
+                includeDrivers: true,
+                includeSupportedSpending: false,
+                includeCashFlow: false,
+              }),
+            )
+            return
+          }
+          const id = nextId
+          nextId += 1
+          pending.set(id, { resolve, reject })
+          instance.postMessage({
+            id,
+            plan,
+            scenario,
+            options: {
+              ...options,
+              trials: 1,
+              includeDrivers: true,
+              includeSupportedSpending: false,
+              includeCashFlow: false,
+            },
+          })
+        })
+        const drivers = driverSummary
+        const supported =
+          options?.includeSupportedSpending === false
+            ? null
+            : monteCarloSupportedSpending(plan, { trials: 80, seed: options?.seed })
+        return {
+          ...summary,
+          key_drivers: drivers.key_drivers,
+          supported_annual_spending: supported?.amount ?? summary.supported_annual_spending,
+          supported_spending_above_bound: supported?.above_bound ?? summary.supported_spending_above_bound,
+          supported_spending_bound: supported?.bound ?? summary.supported_spending_bound,
+        }
+      })
+      .catch(() => fallback())
+  }
   const instance = getWorker()
   if (!instance) return fallback()
 

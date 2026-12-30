@@ -10,7 +10,14 @@ import { useClientBook } from './hooks/useClientBook'
 import { useHashRoute } from './hooks/useHashRoute'
 import { useSimulation } from './hooks/useSimulation'
 
-const BASE_OPTIONS = { includeDrivers: true, includeComparisons: false } as const
+const BASE_OPTIONS = { includeDrivers: false, includeComparisons: false, includeSupportedSpending: false } as const
+const DRIVER_OPTIONS = {
+  trials: 1,
+  includeDrivers: true,
+  includeComparisons: false,
+  includeSupportedSpending: true,
+  includeCashFlow: false,
+} as const
 
 export default function App() {
   const [route, navigate] = useHashRoute()
@@ -18,7 +25,19 @@ export default function App() {
   const clientId = route.name === 'clients' ? store.activeClient?.id ?? null : route.clientId
   const client = store.book.clients.find((item) => item.id === clientId) ?? store.activeClient
   const plan = client?.plan ?? null
-  const { result, pending } = useSimulation(plan, undefined, BASE_OPTIONS)
+  const { result: headline, pending } = useSimulation(plan, undefined, BASE_OPTIONS)
+  const { result: detailed } = useSimulation(headline ? plan : null, undefined, DRIVER_OPTIONS)
+  const result =
+    headline && detailed
+      ? {
+          ...headline,
+          key_drivers: detailed.key_drivers,
+          supported_annual_spending: detailed.supported_annual_spending,
+          supported_spending_above_bound: detailed.supported_spending_above_bound,
+          supported_spending_bound: detailed.supported_spending_bound,
+          success_range: headline.success_range,
+        }
+      : headline
 
   const openClient = store.openClient
 
