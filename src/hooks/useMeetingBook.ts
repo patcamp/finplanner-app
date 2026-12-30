@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { loadMeetingFigures, planCacheKey, type MeetingFigures } from '../engine/meetingRun'
+import { loadMeetingFigures, planCacheKey, stopBookSimulations, type MeetingFigures } from '../engine/meetingRun'
 import type { ClientRecord } from '../types/plan'
 
 export function useMeetingBook(clients: ClientRecord[]) {
@@ -9,14 +9,19 @@ export function useMeetingBook(clients: ClientRecord[]) {
     let cancelled = false
     const run = async () => {
       for (const client of clients) {
-        const next = await loadMeetingFigures(client.plan)
-        if (cancelled) return
-        setFigures((current) => ({ ...current, [planCacheKey(client.plan)]: next }))
+        try {
+          const next = await loadMeetingFigures(client.plan)
+          if (cancelled) return
+          setFigures((current) => ({ ...current, [planCacheKey(client.plan)]: next }))
+        } catch {
+          if (cancelled) return
+        }
       }
     }
     void run()
     return () => {
       cancelled = true
+      stopBookSimulations()
     }
   }, [clients])
 

@@ -30,7 +30,15 @@ try {
   await page.waitForTimeout(400)
   const start = Date.now()
   await page.getByRole('button', { name: 'Restore high-net-worth sample' }).click()
+  await page.locator('.topbar__client', { hasText: 'David Voss and Elena Voss' }).waitFor({ timeout: 20000 })
+  await page.getByTestId('plan-funded-share').waitFor({ timeout: 20000 })
   await page.getByText(/Funded through age/).waitFor({ timeout: 20000 })
+  const headline = await page.locator('.headline').innerText()
+  const funded = await page.getByTestId('plan-funded-share').innerText()
+  const pct = funded.match(/(\d+)%/)?.[1]
+  if (!pct || !headline.includes(`${pct}% of paths`)) {
+    throw new Error(`Headline ${headline} does not match funded share ${funded}`)
+  }
   const headlineMs = Date.now() - start
   await page.getByText('Expected real return').waitFor({ timeout: 20000 })
   const driversMs = Date.now() - start

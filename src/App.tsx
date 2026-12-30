@@ -45,7 +45,8 @@ export default function App() {
     route.name === 'clients' || route.name === 'settings' ? store.activeClient?.id ?? null : route.clientId
   const client = store.book.clients.find((item) => item.id === clientId) ?? store.activeClient
   const plan = client?.plan ?? null
-  const { result: headline, pending } = useSimulation(plan, undefined, BASE_OPTIONS)
+  const needsSimulation = route.name === 'plan' || route.name === 'present' || route.name === 'report'
+  const { result: headline, pending } = useSimulation(needsSimulation ? plan : null, undefined, BASE_OPTIONS)
   const { result: detailed } = useSimulation(headline ? plan : null, undefined, DRIVER_OPTIONS)
   const { result: spending } = useSimulation(detailed ? plan : null, undefined, SPENDING_OPTIONS)
   const spendingReady = Boolean(spending)

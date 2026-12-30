@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { loadMeetingFigures, type MeetingFigures } from '../engine/meetingRun'
+import { loadMeetingFigures, stopBookSimulations, type MeetingFigures } from '../engine/meetingRun'
 import { HouseholdOverview } from './HouseholdOverview'
 import { RISK_MODELS } from '../data/allocation'
 import { partnerMember, primaryMember } from '../data/defaults'
@@ -83,9 +83,12 @@ export function HouseholdPage({ plan, onPlanChange }: HouseholdPageProps) {
     setFigures(null)
     void loadMeetingFigures(plan).then((next) => {
       if (!cancelled) setFigures(next)
+    }).catch(() => {
+      // Leaving the page stops the background meeting run.
     })
     return () => {
       cancelled = true
+      stopBookSimulations()
     }
   }, [plan])
 
