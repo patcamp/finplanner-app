@@ -6,6 +6,20 @@ A client-side planning tool for advisor meetings. Change an input and the Monte 
 
 Planning math lives in `src/engine` and `src/tax`. The screens are in `src/components`. See `docs/ARCHITECTURE.md`, `docs/TAX_METHODOLOGY.md`, and `docs/ASSUMPTIONS.md`.
 
+## Assistant
+
+The assistant is optional. The plan works fully when no model key is set.
+
+Local setup:
+
+1. Copy `.env.example` to `.env`.
+2. Set `OPENROUTER_API_KEY` to an OpenRouter key.
+3. Restart `npm run dev`.
+
+The Vite server proxies `/api/chat` and keeps the key off the client bundle. For a Vercel-style deploy, set the same environment variable and use `api/chat.ts`.
+
+The default model is `z-ai/glm-5.3:free`, a free OpenRouter model that supports tool calling. Settings can switch to Groq, Gemini, another OpenAI-compatible endpoint, local Ollama, or the practice assistant. A personal key can be stored in the browser, with a warning. Free hosted models may log prompts.
+
 ## Run
 
 ```bash

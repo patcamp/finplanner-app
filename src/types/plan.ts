@@ -309,6 +309,7 @@ export interface ScenarioOverrides {
   sequence_stress_drawdown?: number
   sequence_stress_return?: number
   behavioral_case?: BehavioralCase
+  retirement_state?: 'fl' | 'tx' | 'ny_nyc'
 }
 
 export interface Scenario {

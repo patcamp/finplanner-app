@@ -1,3 +1,47 @@
+.assistant {
+  position: fixed;
+  top: 72px;
+  right: 16px;
+  width: min(420px, calc(100vw - 32px));
+  max-height: calc(100vh - 88px);
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 16px;
+  z-index: 20;
+}
+.assistant--discreet { top: 64px; }
+.assistant__header, .assistant__footer, .assistant__composer, .assistant__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.assistant__notice, .assistant__mark { color: var(--text-secondary); font-size: 13px; }
+.assistant__transcript { display: grid; gap: 8px; margin: 12px 0; }
+.assistant__reply { background: var(--background); padding: 8px; }
+.assistant__composer input, .assistant-settings input, .assistant-settings select, .memory-list input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  padding: 8px;
+  font: inherit;
+}
+.assistant-settings {
+  margin-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+.memory-list { list-style: none; padding: 0; display: grid; gap: 8px; }
+.memory-list li { display: flex; gap: 8px; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
 :root {
   --navy: #022c58;
   --gold: #ffb921;
