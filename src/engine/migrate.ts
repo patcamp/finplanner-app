@@ -105,6 +105,7 @@ function ensureAccounts(plan: Plan): Account[] {
       current_value: Math.max(0, account.current_value ?? 0),
       cost_basis: account.cost_basis,
       employer_stock_basis: account.employer_stock_basis,
+      employer_stock_value: account.employer_stock_value,
       notes: account.notes,
     }))
   }

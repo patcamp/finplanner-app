@@ -22,6 +22,7 @@ interface ReportPageProps {
 export function ReportPage({ plan, result }: ReportPageProps) {
   const [rows, setRows] = useState<Array<{ name: string; result: ResultSummary }>>([])
   const [strategyRows, setStrategyRows] = useState<ResultSummary['withdrawal_comparison']>([])
+  const [planningRows, setPlanningRows] = useState<ResultSummary['planning_comparison']>([])
   const goal = retirementGoal(plan)
 
   useEffect(() => {
@@ -42,6 +43,7 @@ export function ReportPage({ plan, result }: ReportPageProps) {
     simulatePlanAsync(plan, { includeDrivers: false, includeComparisons: true }).then((summary) => {
       if (!cancelled) {
         setStrategyRows([...summary.withdrawal_comparison, ...summary.roth_comparison])
+        setPlanningRows(summary.planning_comparison ?? [])
       }
     })
     return () => {
@@ -166,6 +168,7 @@ export function ReportPage({ plan, result }: ReportPageProps) {
           with {formatMoney(result.cash_flow.find((row) => row.age === result.retirement_age)?.bracket_headroom ?? 0)} of room left in the current ordinary bracket.
         </p>
         <h3>Withdrawal and Roth comparison</h3>
+        <p>Funded shares use the same 1,000 seeded paths as the plan headline.</p>
         <table className="data-table data-table--dense">
           <thead>
             <tr>
@@ -182,6 +185,29 @@ export function ReportPage({ plan, result }: ReportPageProps) {
                 <td>{formatMoney(row.lifetime_taxes)}</td>
                 <td>{Math.round(row.funded_share * 100)}%</td>
                 <td>{formatMoney(row.after_tax_estate_to_heirs)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <h3>Planning actions</h3>
+        <p>
+          Loss harvesting is measured on paths with down years. Asset location keeps the portfolio return unchanged.
+          Net unrealized appreciation uses the stored employer-stock basis and market value.
+        </p>
+        <table className="data-table data-table--dense">
+          <thead>
+            <tr>
+              <th>Action</th>
+              <th>Lifetime taxes</th>
+              <th>Funded</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(planningRows.length > 0 ? planningRows : result.planning_comparison ?? []).map((row) => (
+              <tr key={row.id}>
+                <td>{row.name}</td>
+                <td>{formatMoney(row.lifetime_taxes)}</td>
+                <td>{Math.round(row.funded_share * 100)}%</td>
               </tr>
             ))}
           </tbody>

@@ -1,4 +1,4 @@
-import { advisoryFeeAmount } from '../data/allocation'
+import { RISK_MODELS, advisoryFeeAmount } from '../data/allocation'
 import {
   TARGET_FUNDED_SHARE,
   householdHorizonAge,
@@ -50,7 +50,6 @@ export const DEFAULT_TRIALS = 1000
 export const DEFAULT_SEED = 20261220
 const DRIVER_TRIALS = 32
 const SEARCH_TRIALS = 1000
-const COMPARISON_TRIALS = 200
 
 export interface SimulationOptions {
   trials?: number
@@ -159,13 +158,12 @@ function growSleeves(
   annualReturn: number,
   fee: number,
   inflation: number,
-  assetLocation = false,
+  _assetLocation = false,
 ): void {
   const growth = Math.max(0, 1 + annualReturn)
-  const bondGrowth = Math.max(0, 1 + annualReturn - (assetLocation ? 0.015 : 0))
   const feeFactor = Math.max(0, 1 - fee)
-  const apply = (value: number, cashLike = false, bondLike = false) =>
-    Math.max(0, value * (cashLike ? 1 : bondLike ? bondGrowth : growth) * feeFactor)
+  const apply = (value: number, cashLike = false) =>
+    Math.max(0, value * (cashLike ? 1 : growth) * feeFactor)
   // Cost basis is a nominal figure. In today's dollars it shrinks with inflation
   // and does not rise just because the market value rose.
   const basisDeflator = 1 / (1 + Math.max(0, inflation))
@@ -173,7 +171,7 @@ function growSleeves(
   sleeves.cash = apply(sleeves.cash, true)
   sleeves.taxable = apply(sleeves.taxable)
   sleeves.taxableBasis = Math.min(sleeves.taxable, Math.max(0, sleeves.taxableBasis) * basisDeflator)
-  sleeves.traditional = apply(sleeves.traditional, false, assetLocation)
+  sleeves.traditional = apply(sleeves.traditional)
   sleeves.roth = apply(sleeves.roth)
   sleeves.rothUnseasoned = apply(sleeves.rothUnseasoned ?? 0)
   sleeves.hsa = apply(sleeves.hsa)
@@ -604,12 +602,21 @@ function stepYear(
 
   const callNeed = applyAlternatives(plan, sleeves, age, yearIndex)
   const gainsFromSale = diversifyConcentrated(plan, sleeves, age)
+  let taxableInterest = 0
+  if (!plan.tax.asset_location && annualReturn > 0 && sleeves.taxable > 0) {
+    const bondShare = 1 - (RISK_MODELS[plan.allocation.risk_model]?.equity_share ?? 0.6)
+    taxableInterest = sleeves.taxable * (annualReturn / (1 + annualReturn)) * bondShare
+    sleeves.taxableBasis = Math.min(sleeves.taxable, sleeves.taxableBasis + taxableInterest)
+  }
   let nuaOrdinary = 0
   if (plan.tax.nua_election && age === inputs.retirementAge) {
     for (const account of plan.accounts ?? []) {
       const basis = Math.max(0, account.employer_stock_basis ?? 0)
       if (account.type !== 'traditional' || basis <= 0) continue
-      const stockValue = Math.min(sleeves.traditional, Math.max(basis, basis * 5))
+      const stockValue = Math.min(
+        sleeves.traditional,
+        Math.max(basis, account.employer_stock_value ?? basis),
+      )
       if (stockValue <= 0) continue
       sleeves.traditional -= stockValue
       sleeves.taxable += stockValue
@@ -709,7 +716,7 @@ function stepYear(
     wages: wagesForTax,
     pension: income.pension,
     socialSecurity: income.social_security,
-    otherOrdinary: income.other_income + crtIncome + nuaOrdinary,
+    otherOrdinary: income.other_income + crtIncome + nuaOrdinary + taxableInterest,
     ira: rmdTaxable,
     conversion,
     qcd,
@@ -747,7 +754,7 @@ function stepYear(
       wages: wagesForTax,
       pension: income.pension,
       socialSecurity: income.social_security,
-      otherOrdinary: income.other_income + crtIncome + nuaOrdinary,
+      otherOrdinary: income.other_income + crtIncome + nuaOrdinary + taxableInterest,
       ira: rmdTaxable + drawn.traditionalTaken,
       conversion,
       qcd,
@@ -770,7 +777,7 @@ function stepYear(
         wages: wagesForTax,
         pension: income.pension,
         socialSecurity: income.social_security,
-        otherOrdinary: income.other_income + crtIncome + nuaOrdinary,
+        otherOrdinary: income.other_income + crtIncome + nuaOrdinary + taxableInterest,
         ira: rmdTaxable + drawn.traditionalTaken,
         conversion,
         qcd,
@@ -801,7 +808,7 @@ function stepYear(
       wages: wagesForTax,
       pension: income.pension,
       socialSecurity: income.social_security,
-      otherOrdinary: income.other_income + crtIncome + nuaOrdinary,
+      otherOrdinary: income.other_income + crtIncome + nuaOrdinary + taxableInterest,
       ira: rmdTaxable + drawn.traditionalTaken,
       conversion,
       qcd,
@@ -826,7 +833,7 @@ function stepYear(
         wages: wagesForTax,
         pension: income.pension,
         socialSecurity: income.social_security,
-        otherOrdinary: income.other_income + crtIncome + nuaOrdinary,
+        otherOrdinary: income.other_income + crtIncome + nuaOrdinary + taxableInterest,
         ira: rmdTaxable + drawn.traditionalTaken + extra.traditionalTaken,
         conversion,
         qcd,
@@ -1459,7 +1466,7 @@ function afterTaxEstateValue(plan: Plan, sleeves: SleeveBalances, netWorthNow: n
   }
 }
 
-function compareStrategies(plan: Plan, seed: number): {
+function compareStrategies(plan: Plan, seed: number, trials: number): {
   withdrawal: StrategyComparisonRow[]
   roth: StrategyComparisonRow[]
 } {
@@ -1472,7 +1479,7 @@ function compareStrategies(plan: Plan, seed: number): {
     const draft = clonePlan(plan)
     draft.withdrawals.strategy = item.id
     const result = simulatePlan(draft, {
-      trials: COMPARISON_TRIALS,
+      trials,
       seed,
       includeDrivers: false,
       includeSupportedSpending: false,
@@ -1495,7 +1502,7 @@ function compareStrategies(plan: Plan, seed: number): {
   const withRoth = clonePlan(plan)
   withRoth.roth_conversion.enabled = true
   const base = simulatePlan(without, {
-    trials: COMPARISON_TRIALS,
+    trials,
     seed,
     includeDrivers: false,
     includeSupportedSpending: false,
@@ -1503,7 +1510,7 @@ function compareStrategies(plan: Plan, seed: number): {
     includeComparisons: false,
   })
   const converted = simulatePlan(withRoth, {
-    trials: COMPARISON_TRIALS,
+    trials,
     seed,
     includeDrivers: false,
     includeSupportedSpending: false,
@@ -1606,7 +1613,7 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
     deterministic.values.at(-1) ?? 0,
   )
   const comparisons = includeComparisons
-    ? compareStrategies(inputs.plan, seed)
+    ? compareStrategies(inputs.plan, seed, trials)
     : { withdrawal: [], roth: [] }
   for (const row of comparisons.withdrawal) {
     if (row.id === inputs.plan.withdrawals.strategy) row.funded_share = successRate
@@ -1648,6 +1655,8 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
     net_worth: netWorthSummary(inputs.plan),
     estate,
     lifetime_taxes: deterministic.lifetimeTaxes,
+    mean_lifetime_taxes:
+      trialResults.reduce((sum, trial) => sum + trial.lifetimeTaxes, 0) / Math.max(1, trialResults.length),
     withdrawal_strategy: inputs.plan.withdrawals.strategy,
     withdrawal_comparison: comparisons.withdrawal,
     roth_comparison: comparisons.roth,
@@ -1655,12 +1664,12 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
     concentrated_diversify_ending: concentrated.diversify,
     engine_version: '2.0.0',
     tax_table_version: '2026.1',
-    planning_comparison: includeComparisons ? planningComparison(inputs.plan) : [],
+    planning_comparison: includeComparisons ? planningComparison(inputs.plan, trials) : [],
     roth_five_year_warning: rothFiveYearWarning(inputs.plan, deterministic),
   }
 }
 
-function planningComparison(plan: Plan): StrategyComparisonRow[] {
+function planningComparison(plan: Plan, trials: number): StrategyComparisonRow[] {
   const rows: Array<{ id: string; name: string; patch: (draft: Plan) => void }> = [
     {
       id: 'tlh',
@@ -1685,7 +1694,8 @@ function planningComparison(plan: Plan): StrategyComparisonRow[] {
     },
   ]
   const base = simulatePlan(plan, {
-    trials: 8,
+    trials,
+    seed: DEFAULT_SEED,
     includeDrivers: false,
     includeSupportedSpending: false,
     includeComparisons: false,
@@ -1695,7 +1705,8 @@ function planningComparison(plan: Plan): StrategyComparisonRow[] {
     const draft = clonePlan(plan)
     row.patch(draft)
     const result = simulatePlan(draft, {
-      trials: 8,
+      trials,
+      seed: DEFAULT_SEED,
       includeDrivers: false,
       includeSupportedSpending: false,
       includeComparisons: false,
@@ -1704,7 +1715,7 @@ function planningComparison(plan: Plan): StrategyComparisonRow[] {
     return {
       id: row.id,
       name: row.name,
-      lifetime_taxes: result.lifetime_taxes,
+      lifetime_taxes: result.mean_lifetime_taxes,
       ending_after_tax_wealth: result.deterministic_ending_value,
       funded_share: result.success_rate,
       irmaa_total: result.cash_flow.reduce((sum, year) => sum + year.irmaa, 0),
@@ -1714,7 +1725,7 @@ function planningComparison(plan: Plan): StrategyComparisonRow[] {
     {
       id: 'planning-base',
       name: 'Current plan',
-      lifetime_taxes: base.lifetime_taxes,
+      lifetime_taxes: base.mean_lifetime_taxes,
       ending_after_tax_wealth: base.deterministic_ending_value,
       funded_share: base.success_rate,
       irmaa_total: base.cash_flow.reduce((sum, year) => sum + year.irmaa, 0),
