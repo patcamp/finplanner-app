@@ -44,7 +44,7 @@ export default function App() {
           supported_spending_above_bound:
             spending?.supported_spending_above_bound ?? headline.supported_spending_above_bound,
           supported_spending_bound: spending?.supported_spending_bound ?? headline.supported_spending_bound,
-          success_range: headline.success_range,
+          success_range: spending?.success_range ?? headline.success_range,
         }
       : headline
 
