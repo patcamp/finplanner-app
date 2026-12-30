@@ -120,10 +120,13 @@ describe('engine coverage for planning helpers', () => {
       removeEventListener() {}
       postMessage(message: { id?: number; start?: number; count?: number }) {
         if (message.start != null) {
-          const payload = Array.from({ length: message.count ?? 0 }, () => ({
-            values: [100, 110],
-            depleted: false,
-          }))
+          const payload = {
+            id: message.id,
+            slices: Array.from({ length: message.count ?? 0 }, () => ({
+              values: [100, 110],
+              depleted: false,
+            })),
+          }
           for (const listener of listeners.get('message') ?? []) listener({ data: payload })
           return
         }

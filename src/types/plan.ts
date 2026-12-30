@@ -130,6 +130,8 @@ export interface Account {
   owner: AccountOwner
   current_value: number
   cost_basis?: number
+  /** Employer-stock basis inside a 401(k), used when net unrealized appreciation is elected. */
+  employer_stock_basis?: number
   notes?: string
 }
 
@@ -217,6 +219,9 @@ export interface TaxSettings {
   mortgage_interest: number
   charitable_cash: number
   law_change: 'current' | 'salt_reverts_2030' | 'top_rate_396'
+  tax_loss_harvest: boolean
+  asset_location: boolean
+  nua_election: boolean
 }
 
 export interface WithdrawalSettings {

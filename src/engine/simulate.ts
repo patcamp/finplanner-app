@@ -96,6 +96,8 @@ interface YearDetail {
   irmaaTier: number
   amt: number
   filing: string
+  capitalLossOut: number
+  charitableOut: number
 }
 
 interface PathResult {
@@ -157,11 +159,13 @@ function growSleeves(
   annualReturn: number,
   fee: number,
   inflation: number,
+  assetLocation = false,
 ): void {
   const growth = Math.max(0, 1 + annualReturn)
+  const bondGrowth = Math.max(0, 1 + annualReturn - (assetLocation ? 0.015 : 0))
   const feeFactor = Math.max(0, 1 - fee)
-  const apply = (value: number, cashLike = false) =>
-    Math.max(0, value * (cashLike ? 1 : growth) * feeFactor)
+  const apply = (value: number, cashLike = false, bondLike = false) =>
+    Math.max(0, value * (cashLike ? 1 : bondLike ? bondGrowth : growth) * feeFactor)
   // Cost basis is a nominal figure. In today's dollars it shrinks with inflation
   // and does not rise just because the market value rose.
   const basisDeflator = 1 / (1 + Math.max(0, inflation))
@@ -169,8 +173,9 @@ function growSleeves(
   sleeves.cash = apply(sleeves.cash, true)
   sleeves.taxable = apply(sleeves.taxable)
   sleeves.taxableBasis = Math.min(sleeves.taxable, Math.max(0, sleeves.taxableBasis) * basisDeflator)
-  sleeves.traditional = apply(sleeves.traditional)
+  sleeves.traditional = apply(sleeves.traditional, false, assetLocation)
   sleeves.roth = apply(sleeves.roth)
+  sleeves.rothUnseasoned = apply(sleeves.rothUnseasoned ?? 0)
   sleeves.hsa = apply(sleeves.hsa)
   sleeves.college = apply(sleeves.college)
   sleeves.concentrated = apply(sleeves.concentrated)
@@ -392,6 +397,8 @@ interface YearTaxState {
   conversion: number
   qcd: number
   gains: number
+  capitalLossCarryforward?: number
+  charitableCarryforward?: number
 }
 
 const taxCache = new Map<string, ReturnType<typeof computeAnnualTax>>()
@@ -484,6 +491,8 @@ function taxForYear(
       rothConversions: state.conversion,
       qcd: state.qcd,
       longTermGains: state.gains,
+      capitalLossCarryforward: state.capitalLossCarryforward ?? 0,
+      charitableCarryforward: state.charitableCarryforward ?? 0,
       itemize: plan.tax.itemize || mortgage > 0 || plan.charitable.daf_annual > 0,
       mortgageInterest: plan.tax.mortgage_interest || mortgage,
       charitableCash: plan.tax.charitable_cash,
@@ -519,6 +528,8 @@ function taxForYear(
             rothConversions: state.conversion,
             qcd: state.qcd,
             longTermGains: state.gains,
+            capitalLossCarryforward: state.capitalLossCarryforward ?? 0,
+            charitableCarryforward: state.charitableCarryforward ?? 0,
             itemize: true,
             mortgageInterest: plan.tax.mortgage_interest || mortgage,
             charitableCash: plan.tax.charitable_cash,
@@ -569,6 +580,7 @@ function stepYear(
   yearIndex: number,
   annualReturn: number,
   lookbackMagi: number | null = null,
+  carry: { capitalLoss: number; charitable: number } = { capitalLoss: 0, charitable: 0 },
 ): YearDetail {
   const plan = inputs.plan
   applyDrawdownIfNeeded(inputs, sleeves, yearIndex)
@@ -577,13 +589,34 @@ function stepYear(
       ? advisoryFeeAmount(sleeveTotal(sleeves), plan.allocation.advisory_fee_tiers) /
         sleeveTotal(sleeves)
       : 0
-  growSleeves(sleeves, annualReturn, feeRate, inputs.assumptions.inflation)
+  growSleeves(sleeves, annualReturn, feeRate, inputs.assumptions.inflation, plan.tax.asset_location)
+  let harvestedLoss = 0
+  if (plan.tax.tax_loss_harvest && annualReturn < 0 && sleeves.taxable > 0) {
+    const underwater = Math.max(0, sleeves.taxableBasis - sleeves.taxable)
+    const lotLoss = sleeves.taxable * Math.min(0.2, -annualReturn) * 0.35
+    harvestedLoss = Math.max(underwater, lotLoss)
+    // Wash-sale intent: harvested lots are replaced and basis is reset to current market value.
+    sleeves.taxableBasis = sleeves.taxable
+  }
 
   const payout = insurancePayout(plan, age)
   if (payout > 0) sleeves.cash += payout
 
   const callNeed = applyAlternatives(plan, sleeves, age, yearIndex)
   const gainsFromSale = diversifyConcentrated(plan, sleeves, age)
+  let nuaOrdinary = 0
+  if (plan.tax.nua_election && age === inputs.retirementAge) {
+    for (const account of plan.accounts ?? []) {
+      const basis = Math.max(0, account.employer_stock_basis ?? 0)
+      if (account.type !== 'traditional' || basis <= 0) continue
+      const stockValue = Math.min(sleeves.traditional, Math.max(basis, basis * 5))
+      if (stockValue <= 0) continue
+      sleeves.traditional -= stockValue
+      sleeves.taxable += stockValue
+      sleeves.taxableBasis += Math.min(basis, stockValue)
+      nuaOrdinary += Math.min(basis, stockValue)
+    }
+  }
 
   const income = incomeBreakdown(plan, age, yearIndex, inputs.assumptions.inflation)
   const spendingNeed =
@@ -632,6 +665,8 @@ function stepYear(
       conversion: 0,
       qcd,
       gains: gainsFromSale,
+      capitalLossCarryforward: carry.capitalLoss + harvestedLoss,
+      charitableCarryforward: carry.charitable,
     }, lookbackMagi)
     const room = roomInBracket(
       preview.ordinaryTaxable,
@@ -642,6 +677,7 @@ function stepYear(
     if (conversion > 0) {
       sleeves.traditional -= conversion
       sleeves.roth += conversion
+    sleeves.rothUnseasoned = (sleeves.rothUnseasoned ?? 0) + conversion
     }
   }
 
@@ -673,12 +709,19 @@ function stepYear(
     wages: wagesForTax,
     pension: income.pension,
     socialSecurity: income.social_security,
-    otherOrdinary: income.other_income + crtIncome,
+    otherOrdinary: income.other_income + crtIncome + nuaOrdinary,
     ira: rmdTaxable,
     conversion,
     qcd,
     gains,
+    capitalLossCarryforward: carry.capitalLoss + harvestedLoss,
+    charitableCarryforward: carry.charitable,
   }, lookbackMagi)
+
+  const heldRoth = age < 59.5 ? sleeves.rothUnseasoned ?? 0 : 0
+  if (heldRoth > 0) {
+    sleeves.roth = Math.max(0, sleeves.roth - heldRoth)
+  }
 
   const spendingForPortfolio =
     age >= inputs.retirementAge
@@ -704,15 +747,17 @@ function stepYear(
       wages: wagesForTax,
       pension: income.pension,
       socialSecurity: income.social_security,
-      otherOrdinary: income.other_income + crtIncome,
+      otherOrdinary: income.other_income + crtIncome + nuaOrdinary,
       ira: rmdTaxable + drawn.traditionalTaken,
       conversion,
       qcd,
       gains,
+      capitalLossCarryforward: carry.capitalLoss + harvestedLoss,
+      charitableCarryforward: carry.charitable,
     }, lookbackMagi)
     taxTotal = lastTax.totalTax
   } else {
-    for (let i = 0; i < 8; i += 1) {
+    for (let i = 0; i < 5; i += 1) {
       const snapshot = { ...sleeves }
       const drawn = withdrawFromSleeves(
         snapshot,
@@ -725,11 +770,13 @@ function stepYear(
         wages: wagesForTax,
         pension: income.pension,
         socialSecurity: income.social_security,
-        otherOrdinary: income.other_income + crtIncome,
+        otherOrdinary: income.other_income + crtIncome + nuaOrdinary,
         ira: rmdTaxable + drawn.traditionalTaken,
         conversion,
         qcd,
         gains: trialGains,
+        capitalLossCarryforward: carry.capitalLoss + harvestedLoss,
+        charitableCarryforward: carry.charitable,
       }, lookbackMagi)
       const nextNeed = Math.max(
         0,
@@ -754,11 +801,13 @@ function stepYear(
       wages: wagesForTax,
       pension: income.pension,
       socialSecurity: income.social_security,
-      otherOrdinary: income.other_income + crtIncome,
+      otherOrdinary: income.other_income + crtIncome + nuaOrdinary,
       ira: rmdTaxable + drawn.traditionalTaken,
       conversion,
       qcd,
       gains,
+      capitalLossCarryforward: carry.capitalLoss + harvestedLoss,
+      charitableCarryforward: carry.charitable,
     }, lookbackMagi)
     taxTotal = lastTax.totalTax
     const shortfall =
@@ -777,11 +826,13 @@ function stepYear(
         wages: wagesForTax,
         pension: income.pension,
         socialSecurity: income.social_security,
-        otherOrdinary: income.other_income + crtIncome,
+        otherOrdinary: income.other_income + crtIncome + nuaOrdinary,
         ira: rmdTaxable + drawn.traditionalTaken + extra.traditionalTaken,
         conversion,
         qcd,
         gains,
+        capitalLossCarryforward: carry.capitalLoss + harvestedLoss,
+        charitableCarryforward: carry.charitable,
       }, lookbackMagi)
       taxTotal = lastTax.totalTax
     }
@@ -801,6 +852,8 @@ function stepYear(
     }
   }
 
+  if (heldRoth > 0) sleeves.roth += heldRoth
+  sleeves.rothUnseasoned = Math.max(0, (sleeves.rothUnseasoned ?? 0) * 0.8)
   const ending = sleeveTotal(sleeves)
   return {
     withdrawal,
@@ -825,6 +878,8 @@ function stepYear(
     irmaaTier: lastTax.detail.irmaaTier,
     amt: lastTax.detail.amt,
     filing: lastTax.filing,
+    capitalLossOut: lastTax.detail.capitalLossCarryforwardOut,
+    charitableOut: lastTax.detail.charitableCarryforwardOut,
   }
 }
 
@@ -838,6 +893,7 @@ function projectPath(
   const values = [sleeveTotal(sleeves)]
   const details: YearDetail[] = []
   const magiHistory: number[] = []
+  const carry = { capitalLoss: 0, charitable: 0 }
   let depleted = values[0] <= 0
   let depletionAge: number | null = depleted ? inputs.currentAge : null
   let lifetimeTaxes = 0
@@ -870,6 +926,8 @@ function projectPath(
           irmaaTier: 0,
           amt: 0,
           filing: '',
+          capitalLossOut: carry.capitalLoss,
+          charitableOut: carry.charitable,
         }
       : stepYear(
           inputs,
@@ -878,7 +936,10 @@ function projectPath(
           yearIndex,
           annualReturn,
           yearIndex >= 2 ? magiHistory[yearIndex - 2] ?? null : null,
+          carry,
         )
+    carry.capitalLoss = detail.capitalLossOut
+    carry.charitable = detail.charitableOut
     magiHistory.push(detail.magi)
     if (storeDetails) details.push(detail)
     lifetimeTaxes += detail.tax
@@ -1096,12 +1157,28 @@ export function monteCarloSupportedSpending(
   }
 
   const amount = Math.round(low / 1000) * 1000
+  const confirmTrials = Math.max(trials, 200)
+  const confirmMatrix = buildReturnMatrix(
+    years,
+    confirmTrials,
+    seed,
+    inputs.assumptions.real_return,
+    inputs.assumptions.volatility,
+  )
+  const confirmShare = (candidate: number) => {
+    setRetirementSpending(spendingPlan, candidate)
+    return successRateOf(runTrialsFromMatrix(resolveInputs(spendingPlan), confirmMatrix))
+  }
+  let confirmed = amount
+  if (confirmShare(confirmed) < TARGET_FUNDED_SHARE) {
+    confirmed = Math.max(0, confirmed - 10000)
+  }
   return {
-    amount,
+    amount: confirmed,
     above_bound: false,
     bound: SUPPORTED_SPENDING_BOUND,
     target_funded_share: TARGET_FUNDED_SHARE,
-    funded_share_at_amount: shareAt(amount),
+    funded_share_at_amount: confirmShare(confirmed),
   }
 }
 
@@ -1512,7 +1589,7 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
   const meanEnding =
     endings.reduce((sum, value) => sum + value, 0) / Math.max(1, endings.length)
   const supported = includeSupportedSpending
-    ? monteCarloSupportedSpending(inputs.plan, { trials: Math.min(trials, 80), seed })
+    ? monteCarloSupportedSpending(inputs.plan, { trials: 80, seed })
     : {
         amount: 0,
         above_bound: false,
@@ -1578,7 +1655,82 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
     concentrated_diversify_ending: concentrated.diversify,
     engine_version: '2.0.0',
     tax_table_version: '2026.1',
+    planning_comparison: includeComparisons ? planningComparison(inputs.plan) : [],
+    roth_five_year_warning: rothFiveYearWarning(inputs.plan, deterministic),
   }
+}
+
+function planningComparison(plan: Plan): StrategyComparisonRow[] {
+  const rows: Array<{ id: string; name: string; patch: (draft: Plan) => void }> = [
+    {
+      id: 'tlh',
+      name: 'Harvest losses in down years',
+      patch: (draft) => {
+        draft.tax.tax_loss_harvest = true
+      },
+    },
+    {
+      id: 'location',
+      name: 'Place bonds in tax-deferred accounts',
+      patch: (draft) => {
+        draft.tax.asset_location = true
+      },
+    },
+    {
+      id: 'nua',
+      name: 'Use net unrealized appreciation on employer stock',
+      patch: (draft) => {
+        draft.tax.nua_election = true
+      },
+    },
+  ]
+  const base = simulatePlan(plan, {
+    trials: 8,
+    includeDrivers: false,
+    includeSupportedSpending: false,
+    includeComparisons: false,
+    includeCashFlow: true,
+  })
+  return rows.map((row) => {
+    const draft = clonePlan(plan)
+    row.patch(draft)
+    const result = simulatePlan(draft, {
+      trials: 8,
+      includeDrivers: false,
+      includeSupportedSpending: false,
+      includeComparisons: false,
+      includeCashFlow: true,
+    })
+    return {
+      id: row.id,
+      name: row.name,
+      lifetime_taxes: result.lifetime_taxes,
+      ending_after_tax_wealth: result.deterministic_ending_value,
+      funded_share: result.success_rate,
+      irmaa_total: result.cash_flow.reduce((sum, year) => sum + year.irmaa, 0),
+      after_tax_estate_to_heirs: result.estate.heirsNet,
+    }
+  }).concat([
+    {
+      id: 'planning-base',
+      name: 'Current plan',
+      lifetime_taxes: base.lifetime_taxes,
+      ending_after_tax_wealth: base.deterministic_ending_value,
+      funded_share: base.success_rate,
+      irmaa_total: base.cash_flow.reduce((sum, year) => sum + year.irmaa, 0),
+      after_tax_estate_to_heirs: base.estate.heirsNet,
+    },
+  ])
+}
+
+function rothFiveYearWarning(plan: Plan, path: PathResult): string | null {
+  const early = path.years.find((year, index) => {
+    const age = Math.round(primaryMember(plan).current_age) + index
+    return age < 59.5 && year.conversion > 0
+  })
+  if (!early && !plan.roth_conversion.enabled) return null
+  if (Math.round(primaryMember(plan).current_age) >= 59.5) return null
+  return 'A Roth conversion starts a five-year clock. Withdrawals of converted amounts before age 59½, or before that clock ends, can be taxed and penalized, so the plan leaves those dollars in the Roth account.'
 }
 
 export function deterministicEndingValue(plan: Plan): number {

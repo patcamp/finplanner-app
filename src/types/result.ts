@@ -127,4 +127,6 @@ export interface ResultSummary {
   concentrated_diversify_ending: number
   engine_version: string
   tax_table_version: string
+  planning_comparison: StrategyComparisonRow[]
+  roth_five_year_warning: string | null
 }

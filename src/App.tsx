@@ -15,6 +15,13 @@ const DRIVER_OPTIONS = {
   trials: 1,
   includeDrivers: true,
   includeComparisons: false,
+  includeSupportedSpending: false,
+  includeCashFlow: false,
+} as const
+const SPENDING_OPTIONS = {
+  trials: 1,
+  includeDrivers: false,
+  includeComparisons: false,
   includeSupportedSpending: true,
   includeCashFlow: false,
 } as const
@@ -27,15 +34,17 @@ export default function App() {
   const plan = client?.plan ?? null
   const { result: headline, pending } = useSimulation(plan, undefined, BASE_OPTIONS)
   const { result: detailed } = useSimulation(headline ? plan : null, undefined, DRIVER_OPTIONS)
+  const { result: spending } = useSimulation(detailed ? plan : null, undefined, SPENDING_OPTIONS)
   const result =
     headline && detailed
       ? {
           ...headline,
           key_drivers: detailed.key_drivers,
-          supported_annual_spending: detailed.supported_annual_spending,
-          supported_spending_above_bound: detailed.supported_spending_above_bound,
-          supported_spending_bound: detailed.supported_spending_bound,
-          success_range: headline.success_range,
+          supported_annual_spending: spending?.supported_annual_spending ?? headline.supported_annual_spending,
+          supported_spending_above_bound:
+            spending?.supported_spending_above_bound ?? headline.supported_spending_above_bound,
+          supported_spending_bound: spending?.supported_spending_bound ?? headline.supported_spending_bound,
+          success_range: spending?.success_range ?? headline.success_range,
         }
       : headline
 

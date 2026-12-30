@@ -242,10 +242,11 @@ export function createHnwSamplePlan(now = '2026-12-20T00:00:00.000Z'): Plan {
     },
     {
       id: 'acct-voss-ira-david',
-      name: 'David traditional IRA',
+      name: 'David 401(k) with employer stock',
       type: 'traditional' as const,
       owner: 'primary' as const,
       current_value: 2800000,
+      employer_stock_basis: 420000,
     },
     {
       id: 'acct-voss-ira-elena',

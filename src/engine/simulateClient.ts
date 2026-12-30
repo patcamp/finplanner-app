@@ -41,6 +41,12 @@ function getWorker(): Worker | null {
 
 const trialPool: Worker[] = []
 
+if (typeof Worker !== 'undefined') {
+  queueMicrotask(() => {
+    for (let index = 0; index < 4; index += 1) poolWorker(index)
+  })
+}
+
 function poolWorker(index: number): Worker {
   const existing = trialPool[index]
   if (existing) return existing
@@ -59,10 +65,13 @@ function runSlice(
 ): Promise<Array<{ values: number[]; depleted: boolean }>> {
   return new Promise((resolve, reject) => {
     const worker = poolWorker(workerIndex)
-    const onMessage = (event: MessageEvent<Array<{ values: number[]; depleted: boolean }>>) => {
+    const id = nextId
+    nextId += 1
+    const onMessage = (event: MessageEvent<{ id: number; slices: Array<{ values: number[]; depleted: boolean }> }>) => {
+      if (event.data.id !== id) return
       worker.removeEventListener('message', onMessage)
       worker.removeEventListener('error', onError)
-      resolve(event.data)
+      resolve(event.data.slices)
     }
     const onError = () => {
       worker.removeEventListener('message', onMessage)
@@ -71,7 +80,7 @@ function runSlice(
     }
     worker.addEventListener('message', onMessage)
     worker.addEventListener('error', onError)
-    worker.postMessage({ plan, trials, seed, start, count })
+    worker.postMessage({ id, plan, trials, seed, start, count })
   })
 }
 
@@ -177,7 +186,7 @@ export function simulatePlanAsync(
         const supported =
           options?.includeSupportedSpending === false
             ? null
-            : monteCarloSupportedSpending(plan, { trials: 80, seed: options?.seed })
+            : monteCarloSupportedSpending(plan, { trials: 200, seed: options?.seed })
         return {
           ...summary,
           key_drivers: drivers.key_drivers,

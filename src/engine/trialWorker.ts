@@ -1,6 +1,7 @@
 import { runTrialSlice } from './simulate'
 
 export interface TrialSliceRequest {
+  id: number
   plan: Parameters<typeof runTrialSlice>[0]
   trials: number
   seed: number
@@ -14,6 +15,6 @@ const workerScope = self as unknown as {
 }
 
 workerScope.onmessage = (event: MessageEvent<TrialSliceRequest>) => {
-  const { plan, trials, seed, start, count } = event.data
-  workerScope.postMessage(runTrialSlice(plan, trials, seed, start, count))
+  const { id, plan, trials, seed, start, count } = event.data
+  workerScope.postMessage({ id, slices: runTrialSlice(plan, trials, seed, start, count) })
 }
