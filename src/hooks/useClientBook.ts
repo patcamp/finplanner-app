@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createBlankPlan, createHnwSamplePlan, createSamplePlan } from '../data/defaults'
+import { createDemoBookPlans } from '../data/demoHouseholds'
 import {
   duplicateClient,
   exportClientBook,
@@ -154,6 +155,15 @@ export function useClientBook() {
     return plan.household.id
   }
 
+  const loadDemoBook = () => {
+    const plans = createDemoBookPlans()
+    setBook({
+      version: 3,
+      clients: plans.map((plan) => ({ id: plan.household.id, plan })),
+      activeClientId: plans[0]?.household.id ?? null,
+    })
+  }
+
   const exportJson = () => exportClientBook(book)
 
   const importJson = (raw: string) => {
@@ -177,6 +187,7 @@ export function useClientBook() {
     remove,
     restoreSample,
     restoreHnwSample,
+    loadDemoBook,
     exportJson,
     importJson,
     importPrompt,
