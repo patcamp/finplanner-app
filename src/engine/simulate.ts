@@ -1612,19 +1612,10 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
     deterministic.endingSleeves,
     deterministic.values.at(-1) ?? 0,
   )
-  const comparisons = includeComparisons
-    ? compareStrategies(inputs.plan, seed, trials)
-    : { withdrawal: [], roth: [] }
-  for (const row of comparisons.withdrawal) {
-    if (row.id === inputs.plan.withdrawals.strategy) row.funded_share = successRate
-  }
-  if (inputs.plan.roth_conversion.enabled) {
-    const rothRow = comparisons.roth.find((row) => row.id === 'roth')
-    if (rothRow) rothRow.funded_share = successRate
-  } else {
-    const baseRow = comparisons.roth.find((row) => row.id === 'no-roth')
-    if (baseRow) baseRow.funded_share = successRate
-  }
+  const built = includeComparisons
+    ? buildPlanComparisons(inputs.plan, seed, trials, successRate)
+    : { withdrawal: [], roth: [], planning: [] }
+  const comparisons = { withdrawal: built.withdrawal, roth: built.roth }
   const concentrated = concentratedComparison(inputs.plan)
 
   return {
@@ -1664,12 +1655,39 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
     concentrated_diversify_ending: concentrated.diversify,
     engine_version: '2.0.0',
     tax_table_version: '2026.1',
-    planning_comparison: includeComparisons ? planningComparison(inputs.plan, trials) : [],
+    planning_comparison: built.planning,
     roth_five_year_warning: rothFiveYearWarning(inputs.plan, deterministic),
   }
 }
 
-function planningComparison(plan: Plan, trials: number): StrategyComparisonRow[] {
+export function buildPlanComparisons(
+  plan: Plan,
+  seed: number,
+  trials: number,
+  successRate: number,
+): {
+  withdrawal: StrategyComparisonRow[]
+  roth: StrategyComparisonRow[]
+  planning: StrategyComparisonRow[]
+} {
+  const comparisons = compareStrategies(plan, seed, trials)
+  for (const row of comparisons.withdrawal) {
+    if (row.id === plan.withdrawals.strategy) row.funded_share = successRate
+  }
+  if (plan.roth_conversion.enabled) {
+    const rothRow = comparisons.roth.find((row) => row.id === 'roth')
+    if (rothRow) rothRow.funded_share = successRate
+  } else {
+    const baseRow = comparisons.roth.find((row) => row.id === 'no-roth')
+    if (baseRow) baseRow.funded_share = successRate
+  }
+  const planning = planningComparison(plan, trials, seed)
+  const planningBase = planning.find((row) => row.id === 'planning-base')
+  if (planningBase) planningBase.funded_share = successRate
+  return { withdrawal: comparisons.withdrawal, roth: comparisons.roth, planning }
+}
+
+function planningComparison(plan: Plan, trials: number, seed: number): StrategyComparisonRow[] {
   const rows: Array<{ id: string; name: string; patch: (draft: Plan) => void }> = [
     {
       id: 'tlh',
@@ -1695,7 +1713,7 @@ function planningComparison(plan: Plan, trials: number): StrategyComparisonRow[]
   ]
   const base = simulatePlan(plan, {
     trials,
-    seed: DEFAULT_SEED,
+    seed,
     includeDrivers: false,
     includeSupportedSpending: false,
     includeComparisons: false,
@@ -1706,7 +1724,7 @@ function planningComparison(plan: Plan, trials: number): StrategyComparisonRow[]
     row.patch(draft)
     const result = simulatePlan(draft, {
       trials,
-      seed: DEFAULT_SEED,
+      seed,
       includeDrivers: false,
       includeSupportedSpending: false,
       includeComparisons: false,

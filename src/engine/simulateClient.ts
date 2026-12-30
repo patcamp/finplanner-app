@@ -2,6 +2,7 @@ import { createSamplePlan } from '../data/defaults'
 import type { Plan, Scenario } from '../types/plan'
 import type { ResultSummary } from '../types/result'
 import {
+  buildPlanComparisons,
   monteCarloSupportedSpending,
   simulatePlan,
   simulateScenario,
@@ -113,8 +114,8 @@ async function simulateWithPool(
   )
   const trialResults = slices.flat()
   const summary = scenario
-    ? simulateScenario(plan, scenario, { ...options, trials: 1, includeDrivers: false })
-    : simulatePlan(plan, { ...options, trials: 1, includeDrivers: false })
+    ? simulateScenario(plan, scenario, { ...options, trials: 1, includeDrivers: false, includeComparisons: false })
+    : simulatePlan(plan, { ...options, trials: 1, includeDrivers: false, includeComparisons: false })
   const years = summary.confidence_band.length
   const bands = summary.confidence_band.map((point, yearIndex) => {
     const column = trialResults
@@ -135,10 +136,17 @@ async function simulateWithPool(
     Math.max(1, trialResults.length)
   const endings = trialResults.map((trial) => trial.values.at(-1) ?? 0).sort((a, b) => a - b)
   void years
+  const comparisons =
+    !scenario && options?.includeComparisons
+      ? buildPlanComparisons(plan, seed, trials, successRate)
+      : null
   return {
     ...summary,
     confidence_band: bands,
     success_rate: successRate,
+    withdrawal_comparison: comparisons?.withdrawal ?? summary.withdrawal_comparison,
+    roth_comparison: comparisons?.roth ?? summary.roth_comparison,
+    planning_comparison: comparisons?.planning ?? summary.planning_comparison,
     trials: trialResults.length,
     median_ending_value: endings[Math.floor(endings.length * 0.5)] ?? 0,
     mean_ending_value: endings.reduce((sum, value) => sum + value, 0) / Math.max(1, endings.length),
