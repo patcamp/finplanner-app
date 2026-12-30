@@ -81,6 +81,48 @@ export function ReportPage({ plan, result }: ReportPageProps) {
         <p className="report-share-note">On a phone, view or share this report. Print it from a desktop.</p>
       </div>
 
+      <article className="report__page report-summary" data-testid="one-page-summary">
+        <header className="report__header">
+          <div>
+            <p className="eyebrow">One-page summary</p>
+            <h1>{householdLabel(plan)}</h1>
+            <p>{formatMeetingDate(plan.household.meeting_date)}</p>
+          </div>
+        </header>
+        <p className="headline">{result.primary_outcome}</p>
+        <p>
+          Supported spending{' '}
+          {supportedSpendingLabel(
+            result.supported_annual_spending,
+            result.supported_spending_above_bound,
+            result.supported_spending_bound,
+          )}{' '}
+          a year, compared with the {formatMoney(result.goal_annual_spending)} goal.
+        </p>
+        <div className="metric-grid">
+          <div>
+            <p className="eyebrow">Funded</p>
+            <p>{Math.round(result.success_rate * 100)}%</p>
+          </div>
+          <div>
+            <p className="eyebrow">Median lifetime taxes</p>
+            <p>{formatMoney(result.median_lifetime_taxes)}</p>
+          </div>
+          <div>
+            <p className="eyebrow">Median ending wealth</p>
+            <p>{formatMoney(result.median_path_ending)}</p>
+          </div>
+          <div>
+            <p className="eyebrow">Median to heirs</p>
+            <p>{formatMoney(result.median_heirs)}</p>
+          </div>
+        </div>
+        <p className="assumption-note">
+          Taxes, ending wealth, and the amount to heirs are from the median of the 1,000 paths.
+          Illustrative real return {formatPercent(plan.assumptions.real_return)}. Not tax or legal advice.
+        </p>
+      </article>
+
       <article className="report__page">
         <header className="report__header">
           <div>
@@ -163,12 +205,16 @@ export function ReportPage({ plan, result }: ReportPageProps) {
         </table>
         <h3>Tax summary</h3>
         <p>
-          Lifetime taxes on the straight-line path are about {formatMoney(result.lifetime_taxes)}.
+          Lifetime taxes on the median path are about {formatMoney(result.median_lifetime_taxes)}.
+          The straight-line path is about {formatMoney(result.lifetime_taxes)}.
           The first retirement year shows AGI {formatMoney(result.cash_flow.find((row) => row.age === result.retirement_age)?.agi ?? 0)},
           with {formatMoney(result.cash_flow.find((row) => row.age === result.retirement_age)?.bracket_headroom ?? 0)} of room left in the current ordinary bracket.
         </p>
         <h3>Withdrawal and Roth comparison</h3>
-        <p>Funded shares use the same 1,000 seeded paths as the plan headline.</p>
+        <p>
+          The Current plan row is the same in each table. Other rows are differences from that row.
+          Taxes, ending wealth, and heirs come from the median of the 1,000 paths.
+        </p>
         <table className="data-table data-table--dense">
           <thead>
             <tr>

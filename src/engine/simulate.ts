@@ -296,8 +296,23 @@ function applyDrawdownIfNeeded(
   yearIndex: number,
 ): void {
   const start = stressStartYearIndex(inputs)
-  if (yearIndex !== start) return
   const kind = inputs.assumptions.behavioral_case
+  const openingDrop =
+    yearIndex === 0 && (inputs.assumptions.opening_drawdown ?? 0) > 0
+      ? inputs.assumptions.opening_drawdown ?? 0
+      : 0
+  if (openingDrop > 0) {
+    const factor = Math.max(0, 1 - openingDrop)
+    sleeves.cash *= factor
+    sleeves.taxable *= factor
+    sleeves.traditional *= factor
+    sleeves.roth *= factor
+    sleeves.hsa *= factor
+    sleeves.college *= factor
+    sleeves.concentrated *= factor
+    sleeves.alternatives *= factor
+  }
+  if (yearIndex !== start) return
   if (kind === 'cash_after_drop') {
     const drawdown = inputs.assumptions.sequence_stress_drawdown ?? 0
     const factor = Math.max(0, 1 - drawdown)
@@ -817,9 +832,14 @@ function stepYear(
       charitableCarryforward: carry.charitable,
     }, lookbackMagi)
     taxTotal = lastTax.totalTax
-    const shortfall =
-      spendingForPortfolio + taxTotal - portfolioIncome - rmdTaxable - crtIncome - withdrawal
-    if (shortfall > 25) {
+    // A withdrawal can raise the tax bill, and that higher bill can require another
+    // withdrawal. One extra pass left a four-figure shortfall on proportional draws
+    // even while the portfolio still held millions, and the path was then marked depleted.
+    let traditionalWithdrawn = drawn.traditionalTaken
+    for (let pass = 0; pass < 8; pass += 1) {
+      const shortfall =
+        spendingForPortfolio + taxTotal - portfolioIncome - rmdTaxable - crtIncome - withdrawal
+      if (shortfall <= 25) break
       const extra = withdrawFromSleeves(
         sleeves,
         shortfall,
@@ -828,13 +848,16 @@ function stepYear(
       )
       Object.assign(sleeves, extra.sleeves)
       gains += extra.realizedGains
-      withdrawal += shortfall - extra.unmet
+      const taken = shortfall - extra.unmet
+      withdrawal += taken
+      traditionalWithdrawn += extra.traditionalTaken
+      if (taken <= 0) break
       lastTax = taxForYear(plan, age, {
         wages: wagesForTax,
         pension: income.pension,
         socialSecurity: income.social_security,
         otherOrdinary: income.other_income + crtIncome + nuaOrdinary + taxableInterest,
-        ira: rmdTaxable + drawn.traditionalTaken + extra.traditionalTaken,
+        ira: rmdTaxable + traditionalWithdrawn,
         conversion,
         qcd,
         gains,
@@ -952,7 +975,9 @@ function projectPath(
     lifetimeTaxes += detail.tax
     irmaaTotal += detail.irmaa
     values.push(detail.ending)
-    if (!depleted && (detail.ending <= 0 || detail.unmet > 1000)) {
+    // A path is depleted when the portfolio is gone, or when the unpaid amount is
+    // larger than what remains. A small tax residual with assets still invested is not depletion.
+    if (!depleted && (detail.ending <= 0 || detail.unmet > Math.max(1000, detail.ending))) {
       depleted = true
       depletionAge = age + 1
     }
@@ -1006,7 +1031,13 @@ export function runTrialSlice(
   seed: number,
   start: number,
   count: number,
-): Array<{ values: number[]; depleted: boolean }> {
+): Array<{
+  values: number[]
+  depleted: boolean
+  lifetimeTaxes: number
+  irmaaTotal: number
+  endingSleeves: SleeveBalances
+}> {
   const inputs = resolveInputs(plan)
   const years = inputs.longevityAge - inputs.currentAge
   const matrix = buildReturnMatrix(
@@ -1018,7 +1049,13 @@ export function runTrialSlice(
   )
   return matrix.slice(start, start + count).map((path) => {
     const result = projectPath(inputs, (yearIndex) => path[yearIndex] ?? 0, false)
-    return { values: result.values, depleted: result.depleted }
+    return {
+      values: result.values,
+      depleted: result.depleted,
+      lifetimeTaxes: result.lifetimeTaxes,
+      irmaaTotal: result.irmaaTotal,
+      endingSleeves: result.endingSleeves,
+    }
   })
 }
 
@@ -1032,6 +1069,46 @@ function runTrials(inputs: ResolvedInputs, trials: number, seed: number): PathRe
     inputs.assumptions.volatility,
   )
   return runTrialsFromMatrix(inputs, matrix)
+}
+
+export interface MedianPathMetrics {
+  lifetime_taxes: number
+  ending_after_tax_wealth: number
+  irmaa_total: number
+  after_tax_estate_to_heirs: number
+}
+
+export function medianPathMetrics(
+  plan: Plan,
+  trials: Array<{
+    values: number[]
+    lifetimeTaxes?: number
+    irmaaTotal?: number
+    endingSleeves?: SleeveBalances
+  }>,
+): MedianPathMetrics {
+  if (trials.length === 0) {
+    return {
+      lifetime_taxes: 0,
+      ending_after_tax_wealth: 0,
+      irmaa_total: 0,
+      after_tax_estate_to_heirs: 0,
+    }
+  }
+  const ranked = trials
+    .map((trial, index) => ({ trial, index, ending: trial.values.at(-1) ?? 0 }))
+    .sort((a, b) => a.ending - b.ending || a.index - b.index)
+  const chosen = ranked[Math.round((ranked.length - 1) * 0.5)]?.trial ?? trials[0]
+  const ending = chosen.values.at(-1) ?? 0
+  const estate = chosen.endingSleeves
+    ? afterTaxEstateValue(plan, chosen.endingSleeves, ending)
+    : null
+  return {
+    lifetime_taxes: chosen.lifetimeTaxes ?? 0,
+    ending_after_tax_wealth: ending,
+    irmaa_total: chosen.irmaaTotal ?? 0,
+    after_tax_estate_to_heirs: estate?.heirsNet ?? 0,
+  }
 }
 
 function successRateOf(trials: PathResult[]): number {
@@ -1466,6 +1543,23 @@ function afterTaxEstateValue(plan: Plan, sleeves: SleeveBalances, netWorthNow: n
   }
 }
 
+function comparisonRow(
+  id: string,
+  name: string,
+  result: ResultSummary,
+  current: boolean,
+): StrategyComparisonRow {
+  return {
+    id,
+    name: current ? `Current plan · ${name}` : name,
+    lifetime_taxes: result.median_lifetime_taxes,
+    ending_after_tax_wealth: result.median_path_ending,
+    funded_share: result.success_rate,
+    irmaa_total: result.median_irmaa,
+    after_tax_estate_to_heirs: result.median_heirs,
+  }
+}
+
 function compareStrategies(plan: Plan, seed: number, trials: number): {
   withdrawal: StrategyComparisonRow[]
   roth: StrategyComparisonRow[]
@@ -1475,68 +1569,40 @@ function compareStrategies(plan: Plan, seed: number, trials: number): {
     { id: 'proportional', name: 'Proportional across accounts' },
     { id: 'bracket_fill', name: 'Fill the chosen tax bracket' },
   ]
-  const withdrawal = strategies.map((item) => {
-    const draft = clonePlan(plan)
-    draft.withdrawals.strategy = item.id
-    const result = simulatePlan(draft, {
-      trials,
-      seed,
-      includeDrivers: false,
-      includeSupportedSpending: false,
-      includeCashFlow: true,
-      includeComparisons: false,
+  const withdrawal = strategies
+    .map((item) => {
+      const draft = clonePlan(plan)
+      draft.withdrawals.strategy = item.id
+      const result = simulatePlan(draft, {
+        trials,
+        seed,
+        includeDrivers: false,
+        includeSupportedSpending: false,
+        includeCashFlow: false,
+        includeComparisons: false,
+      })
+      return comparisonRow(item.id, item.name, result, item.id === plan.withdrawals.strategy)
     })
-    return {
-      id: item.id,
-      name: item.name,
-      lifetime_taxes: result.lifetime_taxes,
-      ending_after_tax_wealth: result.deterministic_ending_value,
-      funded_share: result.success_rate,
-      irmaa_total: result.cash_flow.reduce((sum, row) => sum + row.irmaa, 0),
-      after_tax_estate_to_heirs: result.estate.heirsNet,
-    }
-  })
+    .sort((a, b) => Number(b.name.startsWith('Current plan')) - Number(a.name.startsWith('Current plan')))
 
   const without = clonePlan(plan)
   without.roth_conversion.enabled = false
   const withRoth = clonePlan(plan)
   withRoth.roth_conversion.enabled = true
-  const base = simulatePlan(without, {
+  const options = {
     trials,
     seed,
     includeDrivers: false,
     includeSupportedSpending: false,
-    includeCashFlow: true,
+    includeCashFlow: false,
     includeComparisons: false,
-  })
-  const converted = simulatePlan(withRoth, {
-    trials,
-    seed,
-    includeDrivers: false,
-    includeSupportedSpending: false,
-    includeCashFlow: true,
-    includeComparisons: false,
-  })
+  } as const
+  const base = simulatePlan(without, options)
+  const converted = simulatePlan(withRoth, options)
   const roth: StrategyComparisonRow[] = [
-    {
-      id: 'no-roth',
-      name: 'No Roth conversions',
-      lifetime_taxes: base.lifetime_taxes,
-      ending_after_tax_wealth: base.deterministic_ending_value,
-      funded_share: base.success_rate,
-      irmaa_total: base.cash_flow.reduce((sum, row) => sum + row.irmaa, 0),
-      after_tax_estate_to_heirs: base.estate.heirsNet,
-    },
-    {
-      id: 'roth',
-      name: 'Convert up to the chosen bracket',
-      lifetime_taxes: converted.lifetime_taxes,
-      ending_after_tax_wealth: converted.deterministic_ending_value,
-      funded_share: converted.success_rate,
-      irmaa_total: converted.cash_flow.reduce((sum, row) => sum + row.irmaa, 0),
-      after_tax_estate_to_heirs: converted.estate.heirsNet,
-    },
-  ]
+    comparisonRow('no-roth', 'No Roth conversions', base, !plan.roth_conversion.enabled),
+    comparisonRow('roth', 'Convert up to the chosen bracket', converted, plan.roth_conversion.enabled),
+  ].sort((a, b) => Number(b.name.startsWith('Current plan')) - Number(a.name.startsWith('Current plan')))
   return { withdrawal, roth }
 }
 
@@ -1606,12 +1672,13 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
       }
   const copy = buildOutcomeCopy(inputs, successRate, supported)
   const lastBand = bands[bands.length - 1]
-  const cashFlow = includeCashFlow || includeComparisons ? buildCashFlow(inputs, deterministic) : []
+  const cashFlow = includeCashFlow ? buildCashFlow(inputs, deterministic) : []
   const estate = afterTaxEstateValue(
     inputs.plan,
     deterministic.endingSleeves,
     deterministic.values.at(-1) ?? 0,
   )
+  const median = medianPathMetrics(inputs.plan, trialResults)
   const built = includeComparisons
     ? buildPlanComparisons(inputs.plan, seed, trials, successRate)
     : { withdrawal: [], roth: [], planning: [] }
@@ -1646,6 +1713,10 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
     net_worth: netWorthSummary(inputs.plan),
     estate,
     lifetime_taxes: deterministic.lifetimeTaxes,
+    median_lifetime_taxes: median.lifetime_taxes,
+    median_path_ending: median.ending_after_tax_wealth,
+    median_irmaa: median.irmaa_total,
+    median_heirs: median.after_tax_estate_to_heirs,
     mean_lifetime_taxes:
       trialResults.reduce((sum, trial) => sum + trial.lifetimeTaxes, 0) / Math.max(1, trialResults.length),
     withdrawal_strategy: inputs.plan.withdrawals.strategy,
@@ -1719,7 +1790,7 @@ function planningComparison(plan: Plan, trials: number, seed: number): StrategyC
     includeComparisons: false,
     includeCashFlow: true,
   })
-  return rows.map((row) => {
+  const mapped = rows.map((row) => {
     const draft = clonePlan(plan)
     row.patch(draft)
     const result = simulatePlan(draft, {
@@ -1728,28 +1799,11 @@ function planningComparison(plan: Plan, trials: number, seed: number): StrategyC
       includeDrivers: false,
       includeSupportedSpending: false,
       includeComparisons: false,
-      includeCashFlow: true,
+      includeCashFlow: false,
     })
-    return {
-      id: row.id,
-      name: row.name,
-      lifetime_taxes: result.mean_lifetime_taxes,
-      ending_after_tax_wealth: result.deterministic_ending_value,
-      funded_share: result.success_rate,
-      irmaa_total: result.cash_flow.reduce((sum, year) => sum + year.irmaa, 0),
-      after_tax_estate_to_heirs: result.estate.heirsNet,
-    }
-  }).concat([
-    {
-      id: 'planning-base',
-      name: 'Current plan',
-      lifetime_taxes: base.mean_lifetime_taxes,
-      ending_after_tax_wealth: base.deterministic_ending_value,
-      funded_share: base.success_rate,
-      irmaa_total: base.cash_flow.reduce((sum, year) => sum + year.irmaa, 0),
-      after_tax_estate_to_heirs: base.estate.heirsNet,
-    },
-  ])
+    return comparisonRow(row.id, row.name, result, false)
+  })
+  return [comparisonRow('planning-base', 'No planning action added', base, true), ...mapped]
 }
 
 function rothFiveYearWarning(plan: Plan, path: PathResult): string | null {

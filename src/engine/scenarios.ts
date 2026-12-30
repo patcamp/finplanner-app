@@ -1,3 +1,4 @@
+import { DEFAULT_SCENARIOS } from '../data/scenarios'
 import { rescaleSocialSecurityBenefit } from '../lib/socialSecurity'
 import type { Plan, Scenario, ScenarioOverrides } from '../types/plan'
 import type { BehavioralDelta, ResultSummary } from '../types/result'
@@ -162,6 +163,29 @@ export function applyOverrides(plan: Plan, overrides: ScenarioOverrides): Plan {
     next.assumptions.notes =
       'The spouse dies earlier than planned. Survivor spending, Social Security, and life insurance are applied.'
   }
+  if (overrides.opening_drawdown != null && overrides.opening_drawdown > 0) {
+    next.assumptions.opening_drawdown = overrides.opening_drawdown
+    next.assumptions.firm_default_flag = false
+    next.assumptions.notes = `A ${Math.round(overrides.opening_drawdown * 100)}% market drop in the first plan year. Later years use the plan assumptions.`
+  }
+  if (overrides.purchase_amount != null && overrides.purchase_amount > 0) {
+    const age = overrides.purchase_age ?? member?.retirement_age ?? member?.current_age ?? 65
+    next.goals = [
+      ...next.goals,
+      {
+        id: 'scenario-purchase',
+        type: 'major_purchase',
+        name: 'Vacation home',
+        priority: 'want',
+        annual_amount: overrides.purchase_amount,
+        start_age: age,
+        end_age: age,
+      },
+    ]
+  }
+  if (overrides.roth_conversion_enabled != null) {
+    next.roth_conversion = { ...next.roth_conversion, enabled: overrides.roth_conversion_enabled }
+  }
   if (overrides.behavioral_case === 'concentrated_drawdown') {
     enableStress(
       next,
@@ -188,7 +212,11 @@ export function applyScenario(plan: Plan, scenario: Scenario): Plan {
 }
 
 export function findScenario(plan: Plan, scenarioId: string): Scenario {
-  return plan.scenarios.find((scenario) => scenario.id === scenarioId) ?? plan.scenarios[0]
+  return (
+    plan.scenarios.find((scenario) => scenario.id === scenarioId) ??
+    DEFAULT_SCENARIOS.find((scenario) => scenario.id === scenarioId) ??
+    plan.scenarios[0]
+  )
 }
 
 function formatMoney(value: number): string {

@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { createHnwSamplePlan } from '../data/defaults'
-import { clonePlan } from './scenarios'
-import { buildPlanComparisons, DEFAULT_SEED, DEFAULT_TRIALS, simulatePlan } from './simulate'
+import { applyOverrides, clonePlan, findScenario } from './scenarios'
+import {
+  buildPlanComparisons,
+  DEFAULT_SEED,
+  DEFAULT_TRIALS,
+  medianPathMetrics,
+  simulatePlan,
+} from './simulate'
 
 const FAST = {
   trials: 40,
@@ -82,5 +88,70 @@ describe('phase 2 planning accuracy', () => {
     harvested.tax.tax_loss_harvest = true
     const straightHarvest = simulatePlan(harvested, FAST)
     expect(straightHarvest.lifetime_taxes).toBe(straight.lifetime_taxes)
+  })
+
+  it('keeps a proportional withdrawal path funded when assets remain', () => {
+    const plan = createHnwSamplePlan()
+    plan.withdrawals.strategy = 'proportional'
+    const result = simulatePlan(plan, { ...FAST, trials: 40 })
+    expect(result.deterministic_ending_value).toBeGreaterThan(1_000_000)
+    expect(result.lifetime_taxes).toBeGreaterThan(2_000_000)
+    expect(result.cash_flow[1]?.ending_balance ?? 0).toBeGreaterThan(1_000_000)
+  })
+
+  it('uses one current-plan baseline across strategy tables', () => {
+    const plan = createHnwSamplePlan()
+    const result = simulatePlan(plan, {
+      ...FAST,
+      trials: 40,
+      includeComparisons: true,
+    })
+    const withdrawal = result.withdrawal_comparison.find((row) => row.id === plan.withdrawals.strategy)
+    const roth = result.roth_comparison.find((row) =>
+      plan.roth_conversion.enabled ? row.id === 'roth' : row.id === 'no-roth',
+    )
+    const planning = result.planning_comparison.find((row) => row.id === 'planning-base')
+    expect(withdrawal?.name.startsWith('Current plan')).toBe(true)
+    expect(roth?.name.startsWith('Current plan')).toBe(true)
+    expect(planning?.name.startsWith('Current plan')).toBe(true)
+    expect(withdrawal?.lifetime_taxes).toBe(roth?.lifetime_taxes)
+    expect(withdrawal?.lifetime_taxes).toBe(planning?.lifetime_taxes)
+    expect(withdrawal?.lifetime_taxes).toBe(result.median_lifetime_taxes)
+    expect(withdrawal?.ending_after_tax_wealth).toBe(roth?.ending_after_tax_wealth)
+    expect(withdrawal?.ending_after_tax_wealth).toBe(planning?.ending_after_tax_wealth)
+    expect(withdrawal?.ending_after_tax_wealth).toBe(result.median_path_ending)
+    expect(withdrawal?.funded_share).toBe(roth?.funded_share)
+    expect(withdrawal?.funded_share).toBe(planning?.funded_share)
+    expect(withdrawal?.after_tax_estate_to_heirs).toBe(roth?.after_tax_estate_to_heirs)
+    expect(withdrawal?.after_tax_estate_to_heirs).toBe(planning?.after_tax_estate_to_heirs)
+    expect(withdrawal?.after_tax_estate_to_heirs).toBe(result.median_heirs)
+    const proportional = result.withdrawal_comparison.find((row) => row.id === 'proportional')
+    expect(proportional?.ending_after_tax_wealth ?? 0).toBeGreaterThan(1_000_000)
+    expect(proportional?.lifetime_taxes ?? 0).toBeGreaterThan(2_000_000)
+  }, 60_000)
+
+  it('applies comparison what-ifs and reads a missing scenario from the defaults', () => {
+    const plan = createHnwSamplePlan()
+    plan.scenarios = plan.scenarios.filter((scenario) => scenario.id !== 'scenario-drop-25')
+    const drop = findScenario(plan, 'scenario-drop-25')
+    expect(drop.overrides.opening_drawdown).toBe(0.25)
+
+    const applied = applyOverrides(plan, {
+      opening_drawdown: 0.25,
+      purchase_amount: 1_000_000,
+      purchase_age: 68,
+      roth_conversion_enabled: false,
+    })
+    expect(applied.assumptions.opening_drawdown).toBe(0.25)
+    expect(applied.roth_conversion.enabled).toBe(false)
+    expect(applied.goals.some((goal) => goal.annual_amount === 1_000_000 && goal.start_age === 68)).toBe(true)
+
+    const base = simulatePlan(plan, FAST)
+    const dropped = simulatePlan(applied, FAST)
+    expect(dropped.deterministic_ending_value).toBeLessThan(base.deterministic_ending_value)
+    expect(medianPathMetrics(plan, []).ending_after_tax_wealth).toBe(0)
+    expect(
+      medianPathMetrics(plan, [{ values: [100, 80], lifetimeTaxes: 12 }]).lifetime_taxes,
+    ).toBe(12)
   })
 })

@@ -1,12 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   REAL_RETURN_EXPLANATION,
   householdLabel,
+  primaryMember,
   retirementGoal,
+  retirementSpending,
 } from '../data/defaults'
+import { simulatePlanAsync } from '../engine/simulateClient'
 import { formatMeetingDate } from '../lib/dates'
-import { formatMoney, formatPercent } from '../lib/format'
+import { formatMoney, formatPercent, formatSignedPoints } from '../lib/format'
 import { supportedSpendingLabel } from '../lib/copy'
+import { setRetirementAge, setRetirementSpending } from '../state/planUpdates'
 import type { Plan } from '../types/plan'
 import type { ResultSummary } from '../types/result'
 import { AssistantPanel } from './AssistantPanel'
@@ -21,27 +25,74 @@ interface PresentModeProps {
 }
 
 const SLIDES = [
-  'Goals and funded status',
-  'Net worth',
-  'Tax and cash flow',
-  'Withdrawal and Roth comparison',
-  'Where the money goes',
-  'Stress tests',
+  'Household',
+  'Overview',
+  'Projections',
+  'Live scenario',
+  'Comparison',
+  'Summary',
 ] as const
 
 export function PresentMode({ plan, baseResult, spendingReady, onPlanChange, onExit }: PresentModeProps) {
   const [stepIndex, setStepIndex] = useState(0)
   const [assistantOpen, setAssistantOpen] = useState(false)
   const [touchX, setTouchX] = useState<number | null>(null)
+  const [liveAge, setLiveAge] = useState(primaryMember(plan).retirement_age ?? 65)
+  const [liveSpend, setLiveSpend] = useState(retirementSpending(plan))
+  const [liveResult, setLiveResult] = useState<ResultSummary | null>(null)
+  const [compareResult, setCompareResult] = useState<ResultSummary | null>(null)
   const shown = baseResult
   const goal = retirementGoal(plan)
+  const member = primaryMember(plan)
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'ArrowRight' || event.key === 'PageDown') {
+        setStepIndex((index) => Math.min(SLIDES.length - 1, index + 1))
+      }
+      if (event.key === 'ArrowLeft' || event.key === 'PageUp') {
+        setStepIndex((index) => Math.max(0, index - 1))
+      }
+      if (event.key === 'Escape') onExit()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onExit])
+
+  useEffect(() => {
+    if (stepIndex !== 3) return
+    let cancelled = false
+    const draft = setRetirementSpending(setRetirementAge(plan, liveAge), liveSpend)
+    simulatePlanAsync(draft, {
+      includeDrivers: false,
+      includeComparisons: false,
+      includeSupportedSpending: true,
+    }).then((summary) => {
+      if (!cancelled) setLiveResult(summary)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [plan, stepIndex, liveAge, liveSpend])
+
+  useEffect(() => {
+    if (stepIndex !== 4 || !shown) return
+    let cancelled = false
+    const draft = setRetirementAge(plan, Math.max(member.current_age, (member.retirement_age ?? 65) - 2))
+    simulatePlanAsync(draft, {
+      includeDrivers: false,
+      includeComparisons: false,
+    }).then((summary) => {
+      if (!cancelled) setCompareResult(summary)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [plan, stepIndex, shown, member.current_age, member.retirement_age])
 
   if (!shown) {
     return <div className="present present--loading">Preparing the conversation…</div>
   }
-
-  const estateTotal = Math.max(1, shown.estate.heirsNet + shown.estate.charity + shown.estate.totalTax)
-  const retirementRows = shown.cash_flow.filter((row) => row.age >= shown.retirement_age).slice(0, 6)
 
   return (
     <div
@@ -94,6 +145,30 @@ export function PresentMode({ plan, baseResult, spendingReady, onPlanChange, onE
 
             {stepIndex === 0 ? (
               <>
+                <h1>{householdLabel(plan)}</h1>
+                <p className="support-copy">
+                  {member.name}, age {member.current_age}. Plan through age {shown.planning_horizon_age}.
+                  Meeting {formatMeetingDate(plan.household.meeting_date)}.
+                </p>
+                <div className="metric-grid">
+                  <div>
+                    <p className="eyebrow">Net worth</p>
+                    <p className="metric">{formatMoney(shown.net_worth.netWorth)}</p>
+                  </div>
+                  <div>
+                    <p className="eyebrow">Retirement age</p>
+                    <p className="metric metric--secondary">{member.retirement_age}</p>
+                  </div>
+                  <div>
+                    <p className="eyebrow">Spending goal</p>
+                    <p className="metric metric--secondary">{formatMoney(shown.goal_annual_spending)}</p>
+                  </div>
+                </div>
+              </>
+            ) : null}
+
+            {stepIndex === 1 ? (
+              <>
                 <h1>{goal?.name ?? 'Retirement lifestyle'}</h1>
                 <h2 className="headline">{shown.primary_outcome}</h2>
                 <p className="metric" data-testid="present-supported-spending">
@@ -110,155 +185,138 @@ export function PresentMode({ plan, baseResult, spendingReady, onPlanChange, onE
                     <span className="metric-skeleton">Calculating supported spending…</span>
                   )}
                 </p>
+                <div className="readiness">
+                  <div className="readiness__meter" aria-hidden="true">
+                    <span style={{ width: `${Math.round(shown.success_rate * 100)}%` }} />
+                  </div>
+                  <p>{Math.round(shown.success_rate * 100)}% of paths stay funded.</p>
+                </div>
+              </>
+            ) : null}
+
+            {stepIndex === 2 ? (
+              <>
+                <h1>How the portfolio may unfold</h1>
                 <FanChart
                   bands={shown.confidence_band}
                   trajectory={shown.trajectory}
                   retirementAge={shown.retirement_age}
                   compact
                 />
-              </>
-            ) : null}
-
-            {stepIndex === 1 ? (
-              <>
-                <h1>What the household owns</h1>
-                <div className="metric-grid">
-                  <div>
-                    <p className="eyebrow">Net worth</p>
-                    <p className="metric">{formatMoney(shown.net_worth.netWorth)}</p>
-                  </div>
-                  <div>
-                    <p className="eyebrow">Liquid</p>
-                    <p className="metric metric--secondary">{formatMoney(shown.net_worth.liquid)}</p>
-                  </div>
-                  <div>
-                    <p className="eyebrow">Illiquid</p>
-                    <p className="metric metric--secondary">{formatMoney(shown.net_worth.illiquid)}</p>
-                  </div>
-                  <div>
-                    <p className="eyebrow">Outside the estate</p>
-                    <p className="metric metric--secondary">
-                      {formatMoney(shown.net_worth.outsideEstate)}
-                    </p>
-                  </div>
-                </div>
                 <p className="support-copy">
-                  Liquid assets can fund spending. Real estate, a business, and private funds
-                  stay on the balance sheet and in the estate picture.
-                </p>
-              </>
-            ) : null}
-
-            {stepIndex === 2 ? (
-              <>
-                <h1>Cash flow and taxes</h1>
-                <p className="support-copy">
-                  Age {shown.retirement_age}: AGI {formatMoney(shown.cash_flow.find((row) => row.age === shown.retirement_age)?.agi ?? 0)},
-                  bracket room {formatMoney(shown.cash_flow.find((row) => row.age === shown.retirement_age)?.bracket_headroom ?? 0)}.
-                </p>
-                <table className="data-table data-table--dense">
-                  <thead>
-                    <tr>
-                      <th>Age</th>
-                      <th>Income</th>
-                      <th>Spending</th>
-                      <th>Tax</th>
-                      <th>Withdrawal</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {retirementRows.map((row) => (
-                      <tr key={row.age}>
-                        <td>{row.age}</td>
-                        <td>{formatMoney(row.total_income)}</td>
-                        <td>{formatMoney(row.living_spending)}</td>
-                        <td>{formatMoney(row.total_tax)}</td>
-                        <td>{formatMoney(row.portfolio_withdrawal)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <p className="support-copy">
-                  Lifetime taxes on the straight-line path are about {formatMoney(shown.lifetime_taxes)}.
+                  Median ending wealth {formatMoney(shown.median_path_ending)}. The middle half ends
+                  between {formatMoney(shown.ending_range_low)} and {formatMoney(shown.ending_range_high)}.
                 </p>
               </>
             ) : null}
 
             {stepIndex === 3 ? (
               <>
-                <h1>How withdrawals and conversions change the result</h1>
-                <p className="support-copy">Funded shares use the same 1,000 seeded paths as the plan headline.</p>
-                <table className="data-table data-table--dense">
-                  <thead>
-                    <tr>
-                      <th>Approach</th>
-                      <th>Lifetime taxes</th>
-                      <th>Funded</th>
-                      <th>To heirs</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...shown.withdrawal_comparison, ...shown.roth_comparison].map((row) => (
-                      <tr key={row.id}>
-                        <td>{row.name}</td>
-                        <td>{formatMoney(row.lifetime_taxes)}</td>
-                        <td>{Math.round(row.funded_share * 100)}%</td>
-                        <td>{formatMoney(row.after_tax_estate_to_heirs)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <h1>Try a change while we talk</h1>
+                <div className="present-live">
+                  <label>
+                    Retirement age
+                    <input
+                      type="number"
+                      value={liveAge}
+                      onChange={(event) => setLiveAge(Number(event.target.value))}
+                    />
+                  </label>
+                  <label>
+                    Retirement spending
+                    <input
+                      type="number"
+                      value={liveSpend}
+                      onChange={(event) => setLiveSpend(Number(event.target.value))}
+                    />
+                  </label>
+                </div>
+                {liveResult ? (
+                  <>
+                    <p className="headline">{liveResult.primary_outcome}</p>
+                    <p>
+                      Supported spending{' '}
+                      {supportedSpendingLabel(
+                        liveResult.supported_annual_spending,
+                        liveResult.supported_spending_above_bound,
+                        liveResult.supported_spending_bound,
+                      )}
+                      . {formatSignedPoints(liveResult.success_rate - shown.success_rate)} versus the
+                      current plan.
+                    </p>
+                    <FanChart
+                      bands={shown.confidence_band}
+                      trajectory={shown.trajectory}
+                      retirementAge={shown.retirement_age}
+                      overlay={{ label: 'Live scenario', bands: liveResult.confidence_band }}
+                      compact
+                    />
+                    <button
+                      type="button"
+                      className="ghost-button"
+                      onClick={() => onPlanChange(setRetirementSpending(setRetirementAge(plan, liveAge), liveSpend))}
+                    >
+                      Keep this change
+                    </button>
+                  </>
+                ) : (
+                  <p>Updating the live scenario…</p>
+                )}
               </>
             ) : null}
 
             {stepIndex === 4 ? (
               <>
-                <h1>Where the money goes</h1>
-                <div className="estate-bars">
-                  <div>
-                    <span>Heirs</span>
-                    <i style={{ width: `${(shown.estate.heirsNet / estateTotal) * 100}%` }} />
-                    <strong>{formatMoney(shown.estate.heirsNet)}</strong>
-                  </div>
-                  <div>
-                    <span>Charity</span>
-                    <i
-                      className="estate-bars__charity"
-                      style={{ width: `${(shown.estate.charity / estateTotal) * 100}%` }}
-                    />
-                    <strong>{formatMoney(shown.estate.charity)}</strong>
-                  </div>
-                  <div>
-                    <span>Taxes</span>
-                    <i
-                      className="estate-bars__tax"
-                      style={{ width: `${(shown.estate.totalTax / estateTotal) * 100}%` }}
-                    />
-                    <strong>{formatMoney(shown.estate.totalTax)}</strong>
-                  </div>
+                <h1>Base plan and retiring two years earlier</h1>
+                <div className="compare-cards">
+                  <article>
+                    <p className="eyebrow">Current plan</p>
+                    <p className="metric">{Math.round(shown.success_rate * 100)}%</p>
+                    <p>{formatMoney(shown.supported_annual_spending)} supported</p>
+                  </article>
+                  <article>
+                    <p className="eyebrow">Retire 2 years earlier</p>
+                    <p className="metric">
+                      {compareResult ? `${Math.round(compareResult.success_rate * 100)}%` : '…'}
+                    </p>
+                    <p>
+                      {compareResult
+                        ? `${formatMoney(compareResult.supported_annual_spending)} supported`
+                        : 'Updating…'}
+                    </p>
+                  </article>
                 </div>
-                <p className="support-copy">
-                  Federal estate tax {formatMoney(shown.estate.federalTax)}. State estate tax{' '}
-                  {formatMoney(shown.estate.stateTax)}
-                  {shown.estate.nyCliffApplied ? ', including the New York cliff' : ''}.
-                </p>
+                {compareResult ? (
+                  <FanChart
+                    bands={shown.confidence_band}
+                    trajectory={shown.trajectory}
+                    retirementAge={shown.retirement_age}
+                    overlay={{ label: 'Retire 2 years earlier', bands: compareResult.confidence_band }}
+                    compact
+                  />
+                ) : null}
               </>
             ) : null}
 
             {stepIndex === 5 ? (
               <>
-                <h1>What could still go wrong</h1>
+                <h1>Where this leaves the household</h1>
+                <p className="headline">{shown.primary_outcome}</p>
                 <p className="support-copy">
-                  The Stress tab on the plan compares a cash move after a drop, a retirement
-                  downturn, a 2008-style crash, 1970s-style inflation, long-term care, an early
-                  death, and a 50% fall in a concentrated stock position.
+                  Supported spending{' '}
+                  {supportedSpendingLabel(
+                    shown.supported_annual_spending,
+                    shown.supported_spending_above_bound,
+                    shown.supported_spending_bound,
+                  )}{' '}
+                  a year, against a {formatMoney(shown.goal_annual_spending)} goal. Median lifetime
+                  taxes {formatMoney(shown.median_lifetime_taxes)}. Median amount to heirs{' '}
+                  {formatMoney(shown.median_heirs)}.
                 </p>
-                <FanChart
-                  bands={shown.confidence_band}
-                  trajectory={shown.trajectory}
-                  retirementAge={shown.retirement_age}
-                  compact
-                />
+                <p className="assumption-note">
+                  Illustrative real return {formatPercent(plan.assumptions.real_return)}. These figures
+                  are a planning conversation, not tax or legal advice.
+                </p>
               </>
             ) : null}
           </div>
@@ -277,7 +335,8 @@ export function PresentMode({ plan, baseResult, spendingReady, onPlanChange, onE
             </div>
             <p className="assumption-note">{REAL_RETURN_EXPLANATION}</p>
             <p className="rail-note">
-              Slide {stepIndex + 1} of {SLIDES.length}. Illustrative, not tax or legal advice.
+              Slide {stepIndex + 1} of {SLIDES.length}. Use arrow keys or swipe. Illustrative, not tax
+              or legal advice.
             </p>
           </aside>
         </div>

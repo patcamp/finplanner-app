@@ -7,14 +7,13 @@ import {
   retirementGoal,
   retirementSpending,
 } from '../data/defaults'
-import { COMPARISON_SCENARIO_IDS, STRESS_SCENARIO_IDS } from '../data/scenarios'
+import { COMPARISON_PICKER_IDS, STRESS_SCENARIO_IDS } from '../data/scenarios'
 import { simulatePlanAsync } from '../engine/simulateClient'
 import { findScenario } from '../engine/scenarios'
 import { supportedSpendingLabel } from '../lib/copy'
-import { formatMoney, formatMoneyExact, formatPercent } from '../lib/format'
+import { formatMoney, formatMoneyExact, formatPercent, formatSignedMoney, formatSignedPoints } from '../lib/format'
 import {
   resetAssumptions,
-  saveNamedScenario,
   setAnnualSavings,
   setAssumption,
   setPortfolio,
@@ -22,8 +21,8 @@ import {
   setRetirementSpending,
   setSurvivorSpending,
 } from '../state/planUpdates'
-import type { Plan } from '../types/plan'
-import type { ResultSummary } from '../types/result'
+import type { Plan, Scenario } from '../types/plan'
+import type { ResultSummary, StrategyComparisonRow } from '../types/result'
 import { AssistantPanel } from './AssistantPanel'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { FanChart } from './FanChart'
@@ -53,6 +52,66 @@ const LIVE_OPTIONS = {
   includeComparisons: false,
 } as const
 
+function currentComparisonRow(rows: StrategyComparisonRow[]): StrategyComparisonRow | undefined {
+  return rows.find((row) => row.name.startsWith('Current plan')) ?? rows[0]
+}
+
+function StrategyTable({
+  title,
+  rows,
+}: {
+  title: string
+  rows: StrategyComparisonRow[]
+}) {
+  const current = currentComparisonRow(rows)
+  return (
+    <>
+      <h3>{title}</h3>
+      <table className="data-table data-table--dense">
+        <thead>
+          <tr>
+            <th>Approach</th>
+            <th>Lifetime taxes</th>
+            <th>Ending wealth</th>
+            <th>Funded</th>
+            <th>To heirs</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const isCurrent = row === current
+            return (
+              <tr key={row.id} className={isCurrent ? 'is-current' : undefined}>
+                <td>{row.name}</td>
+                <td>
+                  {isCurrent || !current
+                    ? formatMoney(row.lifetime_taxes)
+                    : formatSignedMoney(row.lifetime_taxes - current.lifetime_taxes)}
+                </td>
+                <td>
+                  {isCurrent || !current
+                    ? formatMoney(row.ending_after_tax_wealth)
+                    : formatSignedMoney(row.ending_after_tax_wealth - current.ending_after_tax_wealth)}
+                </td>
+                <td>
+                  {isCurrent || !current
+                    ? `${Math.round(row.funded_share * 100)}%`
+                    : formatSignedPoints(row.funded_share - current.funded_share)}
+                </td>
+                <td>
+                  {isCurrent || !current
+                    ? formatMoney(row.after_tax_estate_to_heirs)
+                    : formatSignedMoney(row.after_tax_estate_to_heirs - current.after_tax_estate_to_heirs)}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </>
+  )
+}
+
 export function PlanWorkspace({
   plan,
   result,
@@ -71,6 +130,19 @@ export function PlanWorkspace({
   const [stressId, setStressId] = useState<string>(STRESS_SCENARIO_IDS[0])
   const [strategyResult, setStrategyResult] = useState<ResultSummary | null>(null)
   const [assistantOpen, setAssistantOpen] = useState(false)
+  const [compareIds, setCompareIds] = useState<string[]>([
+    'scenario-base',
+    'scenario-retire-earlier',
+    'scenario-drop-25',
+  ])
+  const [builderOpen, setBuilderOpen] = useState(false)
+  const [builderName, setBuilderName] = useState('Custom what-if')
+  const [builderRetireAge, setBuilderRetireAge] = useState(58)
+  const [builderPurchase, setBuilderPurchase] = useState(0)
+  const [builderDrop, setBuilderDrop] = useState(0)
+  const [builderReturn, setBuilderReturn] = useState(plan.assumptions.real_return)
+  const [builderSsAge, setBuilderSsAge] = useState(70)
+  const [builderRoth, setBuilderRoth] = useState(plan.roth_conversion.enabled)
   const member = primaryMember(plan)
   const goal = retirementGoal(plan)
   const spending = retirementSpending(plan)
@@ -89,22 +161,7 @@ export function PlanWorkspace({
   useEffect(() => {
     if (tab !== 'scenarios' && tab !== 'stress') return
     let cancelled = false
-    const ids =
-      tab === 'stress'
-        ? ['scenario-base', stressId]
-        : [
-            'scenario-base',
-            ...COMPARISON_SCENARIO_IDS,
-            ...plan.scenarios
-              .filter(
-                (item) =>
-                  item.type === 'what_if' &&
-                  !COMPARISON_SCENARIO_IDS.includes(
-                    item.id as (typeof COMPARISON_SCENARIO_IDS)[number],
-                  ),
-              )
-              .map((item) => item.id),
-          ]
+    const ids = tab === 'stress' ? ['scenario-base', stressId] : compareIds
 
     ids.forEach((id) => {
       const scenario = findScenario(plan, id)
@@ -118,27 +175,14 @@ export function PlanWorkspace({
     return () => {
       cancelled = true
     }
-  }, [plan, tab, stressId])
+  }, [plan, tab, stressId, compareIds])
 
   const comparisonRows = useMemo(() => {
-    const ids = [
-      'scenario-base',
-      ...COMPARISON_SCENARIO_IDS,
-      ...plan.scenarios
-        .filter(
-          (scenario) =>
-            scenario.type === 'what_if' &&
-            !COMPARISON_SCENARIO_IDS.includes(
-              scenario.id as (typeof COMPARISON_SCENARIO_IDS)[number],
-            ),
-        )
-        .map((scenario) => scenario.id),
-    ]
-    return ids.map((id) => ({
+    return compareIds.map((id) => ({
       scenario: findScenario(plan, id),
       result: scenarioResults[id],
     }))
-  }, [plan, scenarioResults])
+  }, [plan, scenarioResults, compareIds])
 
   const baseResult = scenarioResults['scenario-base'] ?? result
   const stressScenario = findScenario(plan, stressId)
@@ -363,6 +407,27 @@ export function PlanWorkspace({
               <p className="support-copy">
                 {spendingReady ? result.success_range : 'Calculating supported spending…'}
               </p>
+              <div className="readiness" data-testid="retirement-readiness">
+                <div className="readiness__meter" aria-hidden="true">
+                  <span style={{ width: `${Math.round(result.success_rate * 100)}%` }} />
+                </div>
+                <p>
+                  Retirement readiness: {Math.round(result.success_rate * 100)}% of paths fund the plan
+                  through age {result.planning_horizon_age}.
+                  {spendingReady
+                    ? ` Supported spending is ${supportedSpendingLabel(
+                        result.supported_annual_spending,
+                        result.supported_spending_above_bound,
+                        result.supported_spending_bound,
+                      )} against a ${formatMoney(result.goal_annual_spending)} goal.`
+                    : ''}
+                </p>
+                <p className="assumption-note">
+                  The middle half of ending wealth runs from {formatMoney(result.ending_range_low)} to{' '}
+                  {formatMoney(result.ending_range_high)}. Median ending wealth is{' '}
+                  {formatMoney(result.median_path_ending)}.
+                </p>
+              </div>
               <FanChart
                 bands={result.confidence_band}
                 trajectory={result.trajectory}
@@ -453,86 +518,26 @@ export function PlanWorkspace({
             <div className="strategies">
               <h2>Withdrawal order and Roth conversions</h2>
               <p className="lede">
-                Each row uses the same household. Lifetime taxes, ending wealth, funded share,
-                Medicare surcharge, and the after-tax amount left to heirs are compared.
-                Funded shares use the same 1,000 seeded paths as the plan headline.
+                Lifetime taxes, ending wealth, and the amount to heirs come from the median of the
+                1,000 paths, the same paths used for the funded share. The cash-flow table is the
+                straight-line path. Each table marks one Current plan row, and every other row is the
+                difference from that row.
               </p>
-              <h3>Withdrawal order</h3>
-              <table className="data-table data-table--dense">
-                <thead>
-                  <tr>
-                    <th>Approach</th>
-                    <th>Lifetime taxes</th>
-                    <th>Ending wealth</th>
-                    <th>Funded</th>
-                    <th>To heirs</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(strategyResult ?? result).withdrawal_comparison.map((row) => (
-                    <tr key={row.id}>
-                      <td>{row.name}</td>
-                      <td>{formatMoney(row.lifetime_taxes)}</td>
-                      <td>{formatMoney(row.ending_after_tax_wealth)}</td>
-                      <td>{Math.round(row.funded_share * 100)}%</td>
-                      <td>{formatMoney(row.after_tax_estate_to_heirs)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <h3>Roth conversions</h3>
-              <table className="data-table data-table--dense">
-                <thead>
-                  <tr>
-                    <th>Approach</th>
-                    <th>Lifetime taxes</th>
-                    <th>IRMAA</th>
-                    <th>Funded</th>
-                    <th>After-tax to heirs</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(strategyResult ?? result).roth_comparison.map((row) => (
-                    <tr key={row.id}>
-                      <td>{row.name}</td>
-                      <td>{formatMoney(row.lifetime_taxes)}</td>
-                      <td>{formatMoney(row.irmaa_total)}</td>
-                      <td>{Math.round(row.funded_share * 100)}%</td>
-                      <td>{formatMoney(row.after_tax_estate_to_heirs)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <h3>Planning actions</h3>
+              <StrategyTable title="Withdrawal order" rows={(strategyResult ?? result).withdrawal_comparison} />
+              <StrategyTable title="Roth conversions" rows={(strategyResult ?? result).roth_comparison} />
               <p className="lede">
-                Each row turns on one action and compares lifetime taxes and ending wealth with the current plan.
-                Funded shares use the same 1,000 seeded paths as the plan headline.
-                Loss harvesting is measured on paths that include down years. Asset location keeps the portfolio return unchanged and taxes bond interest according to where the bonds are held.
-                Net unrealized appreciation uses the account's employer-stock basis and stored market value.
+                Each planning row turns on one action. Loss harvesting is measured on paths that
+                include down years. Asset location keeps the portfolio return unchanged and taxes
+                bond interest according to where the bonds are held. Net unrealized appreciation
+                uses the account's employer-stock basis and stored market value.
               </p>
               {(strategyResult ?? result).roth_five_year_warning ? (
                 <p className="assumption-note">{(strategyResult ?? result).roth_five_year_warning}</p>
               ) : null}
-              <table className="data-table data-table--dense">
-                <thead>
-                  <tr>
-                    <th>Action</th>
-                    <th>Lifetime taxes</th>
-                    <th>Ending wealth</th>
-                    <th>Funded</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {((strategyResult ?? result).planning_comparison ?? []).map((row) => (
-                    <tr key={row.id}>
-                      <td>{row.name}</td>
-                      <td>{formatMoney(row.lifetime_taxes)}</td>
-                      <td>{formatMoney(row.ending_after_tax_wealth)}</td>
-                      <td>{Math.round(row.funded_share * 100)}%</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <StrategyTable
+                title="Planning actions"
+                rows={(strategyResult ?? result).planning_comparison ?? []}
+              />
               {(strategyResult ?? result).concentrated_hold_ending > 0 ? (
                 <p className="assumption-note">
                   Holding the concentrated stock leaves about{' '}
@@ -604,54 +609,206 @@ export function PlanWorkspace({
           ) : null}
 
           {tab === 'scenarios' ? (
-            <div className="scenarios">
+            <div className="scenarios" data-testid="scenario-comparison">
               <div className="panel__heading-row">
-                <h2>Compare with the base plan</h2>
+                <h2>Compare scenarios</h2>
                 <button
                   type="button"
-                  className="ghost-button"
-                  onClick={() => {
-                    const name = window.prompt('Name this scenario', 'Saved what-if')
-                    if (name) onPlanChange(saveNamedScenario(plan, name))
-                  }}
+                  className="solid-button"
+                  onClick={() => setBuilderOpen((open) => !open)}
                 >
-                  Save current as scenario
+                  What-if builder
                 </button>
               </div>
+              <p className="lede">
+                Pick two or three scenarios. Household facts stay as entered. The figures below
+                change only the assumptions named in each scenario.
+              </p>
+              <div className="scenario-picker">
+                {[
+                  ...COMPARISON_PICKER_IDS,
+                  ...plan.scenarios
+                    .filter((scenario) => scenario.id.startsWith('scenario-custom-'))
+                    .map((scenario) => scenario.id),
+                ].map((id) => {
+                  const scenario = findScenario(plan, id)
+                  const selected = compareIds.includes(id)
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`tab${selected ? ' is-active' : ''}`}
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setCompareIds((current) => {
+                          if (current.includes(id)) {
+                            return current.length === 1 ? current : current.filter((item) => item !== id)
+                          }
+                          if (current.length >= 3) return [...current.slice(1), id]
+                          return [...current, id]
+                        })
+                      }}
+                    >
+                      {scenario.name}
+                    </button>
+                  )
+                })}
+              </div>
+              {builderOpen ? (
+                <form
+                  className="what-if-builder"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    const scenario: Scenario = {
+                      id: `scenario-custom-${Date.now()}`,
+                      name: builderName.trim() || 'Custom what-if',
+                      type: 'what_if',
+                      overrides: {
+                        retirement_age: builderRetireAge,
+                        purchase_amount: builderPurchase > 0 ? builderPurchase : undefined,
+                        opening_drawdown: builderDrop > 0 ? builderDrop : undefined,
+                        real_return: builderReturn,
+                        social_security_claim_age: builderSsAge,
+                        roth_conversion_enabled: builderRoth,
+                      },
+                    }
+                    onPlanChange({ ...plan, scenarios: [...plan.scenarios, scenario] })
+                    setCompareIds((current) => [...current.filter((id) => id !== 'scenario-base').slice(-1), scenario.id, 'scenario-base'].slice(0, 3))
+                    setBuilderOpen(false)
+                  }}
+                >
+                  <label>
+                    Name
+                    <input value={builderName} onChange={(event) => setBuilderName(event.target.value)} />
+                  </label>
+                  <label>
+                    Retirement age
+                    <input
+                      type="number"
+                      value={builderRetireAge}
+                      onChange={(event) => setBuilderRetireAge(Number(event.target.value))}
+                    />
+                  </label>
+                  <label>
+                    Vacation home
+                    <input
+                      type="number"
+                      value={builderPurchase}
+                      onChange={(event) => setBuilderPurchase(Number(event.target.value))}
+                    />
+                  </label>
+                  <label>
+                    Year-1 market drop
+                    <input
+                      type="number"
+                      step="0.05"
+                      value={builderDrop}
+                      onChange={(event) => setBuilderDrop(Number(event.target.value))}
+                    />
+                  </label>
+                  <label>
+                    Real return
+                    <input
+                      type="number"
+                      step="0.005"
+                      value={builderReturn}
+                      onChange={(event) => setBuilderReturn(Number(event.target.value))}
+                    />
+                  </label>
+                  <label>
+                    Social Security age
+                    <input
+                      type="number"
+                      value={builderSsAge}
+                      onChange={(event) => setBuilderSsAge(Number(event.target.value))}
+                    />
+                  </label>
+                  <label className="what-if-builder__check">
+                    <input
+                      type="checkbox"
+                      checked={builderRoth}
+                      onChange={(event) => setBuilderRoth(event.target.checked)}
+                    />
+                    Roth conversions
+                  </label>
+                  <button type="submit" className="solid-button">
+                    Add and compare
+                  </button>
+                </form>
+              ) : null}
+              <div className="compare-cards">
+                {comparisonRows.map(({ scenario, result: row }) => (
+                  <article key={scenario.id}>
+                    <p className="eyebrow">{scenario.id === 'scenario-base' ? 'Household plan' : 'What-if assumption'}</p>
+                    <h3>{scenario.name}</h3>
+                    <p className="metric">{row ? `${Math.round(row.success_rate * 100)}%` : '…'}</p>
+                    <p>
+                      Supported spending{' '}
+                      {row
+                        ? supportedSpendingLabel(
+                            row.supported_annual_spending,
+                            row.supported_spending_above_bound,
+                            row.supported_spending_bound,
+                          )
+                        : '…'}
+                    </p>
+                  </article>
+                ))}
+              </div>
+              {comparisonRows[0]?.result ? (
+                <FanChart
+                  bands={comparisonRows[0].result.confidence_band}
+                  trajectory={comparisonRows[0].result.trajectory}
+                  retirementAge={comparisonRows[0].result.retirement_age}
+                  overlays={comparisonRows.slice(1).flatMap(({ scenario, result: row }) =>
+                    row ? [{ label: scenario.name, bands: row.confidence_band }] : [],
+                  )}
+                  compact
+                />
+              ) : (
+                <p>Updating the comparison…</p>
+              )}
               <table className="data-table">
                 <thead>
                   <tr>
                     <th>Scenario</th>
-                    <th>Funded share</th>
-                    <th>Vs base</th>
+                    <th>Funded</th>
+                    <th>Vs first</th>
                     <th>Supported spending</th>
                     <th>Median ending wealth</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {comparisonRows.map(({ scenario, result: row }) => (
-                    <tr key={scenario.id}>
-                      <td>{scenario.name}</td>
-                      <td>{row ? `${Math.round(row.success_rate * 100)}%` : '…'}</td>
-                      <td>
-                        {row && baseResult
-                          ? `${row.success_rate - baseResult.success_rate >= 0 ? '+' : ''}${Math.round((row.success_rate - baseResult.success_rate) * 100)} pts`
-                          : '…'}
-                      </td>
-                      <td>
-                        {row
-                          ? supportedSpendingLabel(
-                              row.supported_annual_spending,
-                              row.supported_spending_above_bound,
-                              row.supported_spending_bound,
-                            )
-                          : '…'}
-                      </td>
-                      <td>{row ? formatMoney(row.median_ending_value) : '…'}</td>
-                    </tr>
-                  ))}
+                  {comparisonRows.map(({ scenario, result: row }) => {
+                    const anchor = comparisonRows[0]?.result
+                    return (
+                      <tr key={scenario.id}>
+                        <td>{scenario.name}</td>
+                        <td>{row ? `${Math.round(row.success_rate * 100)}%` : '…'}</td>
+                        <td>
+                          {row && anchor
+                            ? formatSignedPoints(row.success_rate - anchor.success_rate)
+                            : '…'}
+                        </td>
+                        <td>
+                          {row
+                            ? supportedSpendingLabel(
+                                row.supported_annual_spending,
+                                row.supported_spending_above_bound,
+                                row.supported_spending_bound,
+                              )
+                            : '…'}
+                        </td>
+                        <td>{row ? formatMoney(row.median_path_ending || row.median_ending_value) : '…'}</td>
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
+              <p className="assumption-note">
+                Assumptions changed here are illustrative. Account balances, income, and spending
+                already entered for the household are unchanged unless the what-if names them.
+              </p>
             </div>
           ) : null}
 

@@ -110,6 +110,36 @@ export const DEFAULT_SCENARIOS: Scenario[] = [
     type: 'what_if',
     overrides: {},
   },
+  {
+    id: 'scenario-retire-58',
+    name: 'Retire at 58',
+    type: 'what_if',
+    overrides: { retirement_age: 58 },
+  },
+  {
+    id: 'scenario-vacation-home',
+    name: 'Buy a $1M vacation home',
+    type: 'what_if',
+    overrides: { purchase_amount: 1_000_000 },
+  },
+  {
+    id: 'scenario-drop-25',
+    name: '25% market drop in year 1',
+    type: 'what_if',
+    overrides: { opening_drawdown: 0.25 },
+  },
+  {
+    id: 'scenario-conservative',
+    name: 'Conservative returns',
+    type: 'what_if',
+    overrides: { real_return: 0.03, volatility: 0.1 },
+  },
+  {
+    id: 'scenario-roth-off',
+    name: 'No Roth conversions',
+    type: 'what_if',
+    overrides: { roth_conversion_enabled: false },
+  },
 ]
 
 export const COMPARISON_SCENARIO_IDS = [
@@ -120,6 +150,17 @@ export const COMPARISON_SCENARIO_IDS = [
   'scenario-ss-62',
   'scenario-ss-67',
   'scenario-ss-70',
+] as const
+
+export const COMPARISON_PICKER_IDS = [
+  'scenario-base',
+  'scenario-retire-58',
+  'scenario-retire-earlier',
+  'scenario-vacation-home',
+  'scenario-drop-25',
+  'scenario-conservative',
+  'scenario-ss-70',
+  'scenario-roth-off',
 ] as const
 
 export const BEHAVIORAL_SCENARIO_IDS = [
