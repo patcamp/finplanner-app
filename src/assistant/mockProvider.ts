@@ -122,9 +122,12 @@ export function mockChat(request: ChatRequest): ChatResponse {
   }
   if (talking) {
     const points = [...talking.matchAll(/"([^"]+)"/g)].map((match) => match[1]).join(' ')
+    const risks = [...payload.matchAll(/"label":\s*"([^"]+)"/g)].map((match) => match[1])
+    const riskText = risks.slice(0, 3).join('; ')
+    const sensitive = risks.slice(3, 6).join('; ')
     return {
       model: request.model,
-      content: `Meeting brief. ${points} These figures are computed by the plan engine.`,
+      content: `Meeting brief. Top risks: ${riskText || 'see the engine output'}. Most sensitive assumptions: ${sensitive || 'see the drivers analysis'}. ${points} These figures are computed by the plan engine.`,
       toolCalls: [],
     }
   }
