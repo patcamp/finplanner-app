@@ -24,7 +24,7 @@ Environment variables:
 
 `vercel.json` rewrites non-API paths to `index.html` and sets CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`, and `Permissions-Policy`.
 
-The `/api/chat` function checks the Supabase session before it uses the hosted key. It also keeps the request size cap and rate limit. Hobby functions do not share memory across instances, so the rate limit is per instance.
+`npm run build` bundles `/api/chat` into one file so the Vercel Node runtime can load it. The function checks the Supabase session before it uses the hosted key. An unauthenticated POST returns 401 JSON. It also keeps the request size cap and rate limit. Hobby functions do not share memory across instances, so the rate limit is per instance.
 
 Hobby is for non-commercial use. Stay inside the free function, bandwidth, and build limits.
 
