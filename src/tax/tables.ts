@@ -70,6 +70,8 @@ export const FEDERAL_2026 = {
   qbiPhaseRange: { single: 75_000, married_joint: 150_000 },
   amtExemption: { single: 90_100, married_joint: 140_200 },
   amtPhaseStart: { single: 500_000, married_joint: 1_000_000 },
+  /** OBBBA section 70107: exemption phases out at 50% of AMTI above the threshold. */
+  amtPhaseRate: 0.5,
   amtRateBreak: 244_500,
   capitalLossOrdinaryLimit: 3_000,
   charitableCashAgiLimit: 0.6,

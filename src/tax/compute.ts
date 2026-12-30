@@ -370,12 +370,32 @@ export function computeAnnualTax(input: AnnualTaxInput): AnnualTaxResult {
 
   const amtExemptionBase = FEDERAL_2026.amtExemption[key]
   const amtPhase = FEDERAL_2026.amtPhaseStart[key]
-  const amti = Math.max(0, taxableIncome + saltAllowed + Math.max(0, input.isoBargainElement))
-  const exemption = Math.max(0, amtExemptionBase - Math.max(0, amti - amtPhase) * 0.25)
+  // Form 6251: start from taxable income, add back the standard deduction when it
+  // was used, add back SALT when itemizing, and add the ISO bargain element.
+  // The senior deduction and the QBI deduction stay in AMTI.
+  const standardAddBack = itemized ? 0 : standard
+  const amti = Math.max(
+    0,
+    taxableIncome + standardAddBack + (itemized ? saltAllowed : 0) + Math.max(0, input.isoBargainElement),
+  )
+  const exemption = Math.max(
+    0,
+    amtExemptionBase - Math.max(0, amti - amtPhase) * FEDERAL_2026.amtPhaseRate,
+  )
   const amtBase = Math.max(0, amti - exemption)
-  const amtTentative =
+  const amtPreferential = Math.min(Math.max(0, preferential), amtBase)
+  const amtOrdinary = Math.max(0, amtBase - amtPreferential)
+  const amtOrdinaryTax =
+    Math.min(amtOrdinary, FEDERAL_2026.amtRateBreak) * 0.26 +
+    Math.max(0, amtOrdinary - FEDERAL_2026.amtRateBreak) * 0.28
+  const amtAllOrdinaryTax =
     Math.min(amtBase, FEDERAL_2026.amtRateBreak) * 0.26 +
     Math.max(0, amtBase - FEDERAL_2026.amtRateBreak) * 0.28
+  // Form 6251 Part III keeps the 0/15/20% rates on long-term gains and qualified dividends.
+  const amtTentative = Math.min(
+    amtAllOrdinaryTax,
+    amtOrdinaryTax + preferentialTax(amtOrdinary, amtPreferential, input.filing),
+  )
   const regularIncomeTax = federalOrdinary + federalPreferential
   const amt = Math.max(0, amtTentative - regularIncomeTax)
 

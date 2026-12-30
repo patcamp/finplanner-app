@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.0
+
+- Corrected AMT so tentative minimum tax keeps preferential rates on gains and qualified dividends, and AMT owed is only the excess over regular tax.
+
 ## 2.0.0
 
 - Replaced the flat-rate tax sketch with a 2026 annual computation, state brackets, IRMAA lookback, and a Tax view.
