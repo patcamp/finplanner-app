@@ -15,8 +15,22 @@ async function openSample(page: Page) {
   await page.reload()
   await page.getByText('More actions').click()
   await page.getByRole('button', { name: 'Restore high-net-worth sample' }).click()
-  await page.getByTestId('plan-supported-spending').waitFor({ timeout: 120_000 })
+  await page.getByTestId('plan-supported-spending').waitFor({ timeout: 15_000 })
+  await expect(page.getByTestId('plan-supported-spending')).not.toContainText('Calculating', { timeout: 15_000 })
 }
+
+test('plan headline appears within the mobile budget', async ({ page }) => {
+  await page.goto('/#/clients')
+  await page.evaluate(() => localStorage.clear())
+  await page.reload()
+  await page.getByText('More actions').click()
+  const start = Date.now()
+  await page.getByRole('button', { name: 'Restore high-net-worth sample' }).click()
+  await expect(page.getByTestId('plan-funded-share')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByTestId('plan-supported-spending')).not.toContainText('Calculating', { timeout: 15_000 })
+  expect(Date.now() - start).toBeLessThan(15_000)
+  await expect(page.getByTestId('plan-supported-spending')).not.toContainText('$0')
+})
 
 test('mobile routes stay within the viewport and pass axe', async ({ page }) => {
   await openSample(page)
@@ -32,7 +46,9 @@ test('mobile routes stay within the viewport and pass axe', async ({ page }) => 
 
   for (const route of routes) {
     await page.goto(route)
-    if (route.endsWith('/plan')) await page.getByTestId('plan-supported-spending').waitFor({ timeout: 120_000 })
+    if (route.endsWith('/plan')) {
+      await expect(page.getByTestId('plan-supported-spending')).not.toContainText('Calculating', { timeout: 15_000 })
+    }
     if (route.endsWith('/present')) await page.locator('.present h1').waitFor({ timeout: 120_000 })
     if (route.endsWith('/report')) await page.getByRole('button', { name: 'Share summary' }).waitFor({ timeout: 120_000 })
     await noHorizontalOverflow(page)
@@ -41,12 +57,12 @@ test('mobile routes stay within the viewport and pass axe', async ({ page }) => 
   }
 
   await page.goto(`/#/clients/${clientId}/plan`)
-  await expect(page.getByTestId('plan-supported-spending')).not.toContainText('Calculating', { timeout: 120_000 })
+  await expect(page.getByTestId('plan-supported-spending')).not.toContainText('Calculating', { timeout: 15_000 })
   const planSpending = (await page.getByTestId('plan-supported-spending').innerText()).replace(/\s*\/ year\s*/, '').trim()
   expect(planSpending).not.toBe('$0')
   await page.goto(`/#/clients/${clientId}/present`)
   await page.getByRole('button', { name: 'Next' }).click()
-  await expect(page.getByTestId('present-supported-spending')).not.toContainText('Calculating', { timeout: 120_000 })
+  await expect(page.getByTestId('present-supported-spending')).not.toContainText('Calculating', { timeout: 15_000 })
   const presentSpending = (await page.getByTestId('present-supported-spending').innerText()).replace(/\s*\/ year supported\s*/, '').trim()
   expect(presentSpending).toBe(planSpending)
 

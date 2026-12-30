@@ -22,6 +22,9 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   { name: 'run_large_purchase', description: 'Recompute the plan with a one-time purchase. Optional amount and age. Defaults to a $1,000,000 purchase at retirement.', parameters: { type: 'object', properties: { amount: { type: 'number' }, age: { type: 'number' } } } },
   { name: 'run_market_decline', description: 'Recompute the plan after a market decline in the first year. Optional drawdown from 0 to 1. Defaults to 25%.', parameters: { type: 'object', properties: { drawdown: { type: 'number' } } } },
   { name: 'get_plan_risks', description: 'Return the plan risks computed by the engine: funded share, high-impact drivers, and a first-year market decline.', parameters: { type: 'object', properties: {} } },
+  { name: 'build_combined_what_if', description: 'Build one what-if that can combine retirement age, a purchase, a market decline, and a conservative return. Figures come from the engine.', parameters: { type: 'object', properties: { retirementAge: { type: 'number' }, purchaseAmount: { type: 'number' }, drawdown: { type: 'number' }, conservative: { type: 'boolean' } } } },
+  { name: 'build_meeting_brief', description: 'Return a meeting brief with the top risks, the most sensitive assumptions, and talking points, all from engine figures.', parameters: { type: 'object', properties: {} } },
+  { name: 'compare_conservative', description: 'Compare the current plan with a more conservative return assumption, using the engine.', parameters: { type: 'object', properties: {} } },
   { name: 'run_scenario', description: 'Run a what-if with optional retirement age, spending, Social Security age, Florida move, or Roth conversions.', parameters: { type: 'object', properties: {} } },
   { name: 'compare_scenarios', description: 'Compare the base plan with one saved scenario.', parameters: { type: 'object', properties: { scenarioId: { type: 'string' } } } },
   { name: 'explain_drivers', description: 'Return the ranked plan drivers.', parameters: { type: 'object', properties: {} } },
@@ -262,6 +265,75 @@ export function runTool(name: string, rawArgs: string, context: ToolContext): To
         source: 'computed by the plan engine',
         name: scenario.name,
         fundedPercent: Math.round(result.success_rate * 100),
+      },
+    }
+  }
+  if (name === 'build_combined_what_if') {
+    const args = z
+      .object({
+        retirementAge: z.number().optional(),
+        purchaseAmount: z.number().optional(),
+        drawdown: z.number().optional(),
+        conservative: z.boolean().optional(),
+      })
+      .parse(parsedJson)
+    const scenario: Scenario = {
+      id: `assistant-combined-${Date.now()}`,
+      name: 'Combined what-if',
+      type: 'what_if',
+      overrides: {
+        retirement_age: args.retirementAge,
+        purchase_amount: args.purchaseAmount,
+        opening_drawdown: args.drawdown,
+        real_return: args.conservative ? 0.03 : undefined,
+      },
+    }
+    const result = scenarioResult(context.plan, scenario)
+    return {
+      result: { ...result, pendingConfirm: true },
+      pending: {
+        kind: 'save_scenario',
+        summary: `Open “${scenario.name}” in the comparison view.`,
+        scenario,
+      },
+    }
+  }
+  if (name === 'compare_conservative') {
+    const scenario: Scenario = {
+      id: 'assistant-conservative',
+      name: 'More conservative returns',
+      type: 'what_if',
+      overrides: { real_return: 0.03, volatility: 0.1 },
+    }
+    return { result: scenarioResult(context.plan, scenario) }
+  }
+  if (name === 'build_meeting_brief') {
+    const summary = summaryOf(context.plan)
+    const driven = simulatePlan(context.plan, { ...FAST, trials: 1, includeDrivers: true, includeSupportedSpending: false })
+    const risks = runTool('get_plan_risks', '{}', context).result as {
+      risks: Array<{ label: string; explanation: string }>
+      declineFundedPercent: number
+      fundedPercent: number
+    }
+    const sensitive = driven.key_drivers.slice(0, 3).map((driver) => ({
+      label: driver.label,
+      impact: driver.impact,
+      explanation: driver.explanation,
+    }))
+    return {
+      result: {
+        source: 'computed by the plan engine',
+        fundedPercent: summary.fundedPercent,
+        supportedSpending: summary.supportedSpending,
+        spendingGoal: summary.spendingGoal,
+        risks: risks.risks.slice(0, 3),
+        declineFundedPercent: risks.declineFundedPercent,
+        sensitiveAssumptions: sensitive,
+        talkingPoints: [
+          `The plan is funded in ${summary.fundedPercent}% of paths.`,
+          `Supported spending is $${summary.supportedSpending} against a $${summary.spendingGoal} goal.`,
+          `A 25% first-year decline leaves the plan funded in ${risks.declineFundedPercent}% of paths.`,
+        ],
       },
     }
   }

@@ -17,7 +17,17 @@ const memoryBookSchema = z.object({
     z.string(),
     z.object({
       items: z.array(memoryItemSchema),
-      chat: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string(), drafted: z.boolean() })),
+      chat: z.array(
+        z.object({
+          role: z.enum(['user', 'assistant']),
+          text: z.string(),
+          drafted: z.boolean(),
+          model: z.string().optional(),
+          calculations: z
+            .array(z.object({ name: z.string(), input: z.string(), output: z.string() }))
+            .optional(),
+        }),
+      ),
       audit: z.array(
         z.object({
           at: z.string(),
@@ -125,11 +135,15 @@ export function appendChat(
   role: 'user' | 'assistant',
   text: string,
   drafted: boolean,
+  extra?: { model?: string; calculations?: Array<{ name: string; input: string; output: string }> },
 ): MemoryBook {
   const current = clientMemory(book, clientId)
   return {
     ...book,
-    clients: { ...book.clients, [clientId]: { ...current, chat: [...current.chat, { role, text, drafted }] } },
+    clients: {
+      ...book.clients,
+      [clientId]: { ...current, chat: [...current.chat, { role, text, drafted, ...extra }] },
+    },
   }
 }
 
