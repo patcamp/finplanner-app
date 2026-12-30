@@ -31,6 +31,7 @@ const SLIDES = [
 export function PresentMode({ plan, baseResult, onPlanChange, onExit }: PresentModeProps) {
   const [stepIndex, setStepIndex] = useState(0)
   const [assistantOpen, setAssistantOpen] = useState(false)
+  const [touchX, setTouchX] = useState<number | null>(null)
   const shown = baseResult
   const goal = retirementGoal(plan)
 
@@ -42,7 +43,17 @@ export function PresentMode({ plan, baseResult, onPlanChange, onExit }: PresentM
   const retirementRows = shown.cash_flow.filter((row) => row.age >= shown.retirement_age).slice(0, 6)
 
   return (
-    <div className="present">
+    <div
+      className="present"
+      onTouchStart={(event) => setTouchX(event.changedTouches[0]?.clientX ?? null)}
+      onTouchEnd={(event) => {
+        if (touchX == null) return
+        const delta = (event.changedTouches[0]?.clientX ?? touchX) - touchX
+        if (delta < -40) setStepIndex((index) => Math.min(SLIDES.length - 1, index + 1))
+        if (delta > 40) setStepIndex((index) => Math.max(0, index - 1))
+        setTouchX(null)
+      }}
+    >
       <div className="present__stage">
         <header className="present__header">
           <div>

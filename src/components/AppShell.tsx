@@ -60,6 +60,22 @@ export function AppShell({ route, plan, clientId, onNavigate, children, accountL
         ) : null}
       </header>
       <main className="app-main">{children}</main>
+      <nav className="mobile-tabbar no-print" aria-label="Mobile">
+        {nav.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`mobile-tabbar__link${route.name === item.id ? ' is-active' : ''}`}
+            disabled={!item.enabled}
+            onClick={() => {
+              if (item.id === 'clients') onNavigate({ name: 'clients' })
+              else if (clientId) onNavigate({ name: item.id, clientId })
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
     </div>
   )
 }

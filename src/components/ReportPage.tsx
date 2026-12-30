@@ -62,9 +62,21 @@ export function ReportPage({ plan, result }: ReportPageProps) {
   return (
     <div className="report">
       <div className="report__toolbar no-print">
-        <button type="button" className="solid-button" onClick={() => window.print()}>
+        <button type="button" className="solid-button report-print" onClick={() => window.print()}>
           Print or save PDF
         </button>
+        <button
+          type="button"
+          className="solid-button report-share"
+          onClick={() => {
+            const text = `${householdLabel(plan)}. ${result?.primary_outcome ?? 'Planning report'}`
+            if (navigator.share) void navigator.share({ title: 'Goals-First Planning', text })
+            else void navigator.clipboard?.writeText(text)
+          }}
+        >
+          Share summary
+        </button>
+        <p className="report-share-note">On a phone, view or share this report. Print it from a desktop.</p>
       </div>
 
       <article className="report__page">

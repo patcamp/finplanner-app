@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.5.0
+
+- Added a phone layout with a bottom tab bar, stacked tables, a full-screen assistant, and swipeable Present mode.
+
 ## 2.4.1
 
 - Bundled the Vercel chat function so production can load it, and added a CI check that an unauthenticated request returns 401.
