@@ -2,6 +2,7 @@ import { createBlankPlan, createHnwSamplePlan, createSamplePlan } from '../data/
 import { DEFAULT_SCENARIOS } from '../data/scenarios'
 import { migratePlanShape } from '../engine/migrate'
 import type { ClientBook, ClientRecord, Plan } from '../types/plan'
+import { clientBookSchema, planSchema, validationMessage } from './schema'
 
 export const PLAN_STORAGE_KEY = 'finplanner.plan.v1'
 export const CLIENTS_STORAGE_KEY = 'finplanner.clients.v2'
@@ -159,6 +160,11 @@ export function exportClientBook(book: ClientBook): string {
 
 export function importClientBook(raw: string): ClientBook {
   const parsed: unknown = JSON.parse(raw)
+  const book = clientBookSchema.safeParse(parsed)
+  const single = planSchema.safeParse(parsed)
+  if (!book.success && !single.success) {
+    throw new Error(validationMessage(book.error))
+  }
   if (isClientBook(parsed)) {
     return {
       version: 3,

@@ -6,5 +6,15 @@ export default defineConfig({
   test: {
     environment: 'node',
     testTimeout: 30_000,
+    exclude: ['e2e/**', 'node_modules/**', 'dist/**'],
+    coverage: {
+      provider: 'v8',
+      include: ['src/engine/**/*.ts', 'src/tax/**/*.ts'],
+      exclude: ['**/*.test.ts'],
+      thresholds: {
+        lines: 85,
+        functions: 80,
+      },
+    },
   },
 })

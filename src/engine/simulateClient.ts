@@ -39,18 +39,18 @@ export function simulatePlanAsync(
   options?: SimulationOptions,
   scenario?: Scenario,
 ): Promise<ResultSummary> {
-  const instance = getWorker()
-  if (!instance) {
-    return Promise.resolve(
+  const fallback = () =>
+    Promise.resolve(
       scenario ? simulateScenario(plan, scenario, options) : simulatePlan(plan, options),
     )
-  }
+  const instance = getWorker()
+  if (!instance) return fallback()
 
   const id = nextId
   nextId += 1
   const request: SimulationRequest = { id, plan, scenario, options }
-  return new Promise((resolve, reject) => {
+  return new Promise<ResultSummary>((resolve, reject) => {
     pending.set(id, { resolve, reject })
     instance.postMessage(request)
-  })
+  }).catch(() => fallback())
 }
