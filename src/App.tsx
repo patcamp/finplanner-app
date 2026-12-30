@@ -14,6 +14,8 @@ import { SettingsPage } from './components/SettingsPage'
 import { useClientBook } from './hooks/useClientBook'
 import { useHashRoute } from './hooks/useHashRoute'
 import { useSimulation } from './hooks/useSimulation'
+import { recordAuditEvent } from './enterprise/audit'
+import { applyFirmTheme } from './enterprise/theme'
 
 import { MEETING_BASE_OPTIONS, MEETING_SPENDING_OPTIONS, stopBookSimulations } from './engine/meetingRun'
 
@@ -34,11 +36,16 @@ export default function App() {
   const [accountEmail, setAccountEmail] = useState<string | null>(null)
 
   useEffect(() => {
+    applyFirmTheme()
+  }, [])
+
+  useEffect(() => {
     const supabase = getSupabase()
     if (!supabase) return
     void supabase.auth.getSession().then(({ data }) => setAccountEmail(data.session?.user.email ?? null))
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
       setAccountEmail(session?.user.email ?? null)
+      if (event === 'SIGNED_IN') recordAuditEvent({ action: 'sign_in', detail: 'Advisor signed in' })
     })
     return () => data.subscription.unsubscribe()
   }, [])
