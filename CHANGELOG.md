@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.0
+
+- Added an optional planning assistant with tool-backed figures, client memory, redaction, and an audit log.
+
 ## 2.2.0
 
 - Sped up the meeting run with a trial worker pool and a later driver pass.

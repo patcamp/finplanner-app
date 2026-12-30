@@ -24,6 +24,7 @@ import {
 } from '../state/planUpdates'
 import type { Plan } from '../types/plan'
 import type { ResultSummary } from '../types/result'
+import { AssistantPanel } from './AssistantPanel'
 import { FanChart } from './FanChart'
 import { NumberField } from './NumberField'
 
@@ -62,6 +63,7 @@ export function PlanWorkspace({
   const [scenarioResults, setScenarioResults] = useState<Record<string, ResultSummary>>({})
   const [stressId, setStressId] = useState<string>(STRESS_SCENARIO_IDS[0])
   const [strategyResult, setStrategyResult] = useState<ResultSummary | null>(null)
+  const [assistantOpen, setAssistantOpen] = useState(false)
   const member = primaryMember(plan)
   const goal = retirementGoal(plan)
   const spending = retirementSpending(plan)
@@ -179,6 +181,9 @@ export function PlanWorkspace({
         <div className="workspace__actions">
           <button type="button" className="ghost-button" onClick={onReport}>
             Report
+          </button>
+          <button type="button" className="ghost-button" onClick={() => setAssistantOpen(true)}>
+            Assistant
           </button>
           <button type="button" className="solid-button" onClick={onPresent}>
             Present
@@ -647,6 +652,14 @@ export function PlanWorkspace({
           ) : null}
         </section>
       </div>
+      {assistantOpen ? (
+        <AssistantPanel
+          clientId={plan.household.id}
+          plan={plan}
+          onPlanChange={onPlanChange}
+          onClose={() => setAssistantOpen(false)}
+        />
+      ) : null}
     </div>
   )
 }

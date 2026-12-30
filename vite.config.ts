@@ -1,8 +1,45 @@
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vitest/config'
+import { defineConfig, type Plugin } from 'vitest/config'
+function assistantProxy(): Plugin {
+  const attach = (server: { middlewares: { use: (path: string, handler: (req: { method?: string; socket: { remoteAddress?: string } }, res: { statusCode: number; setHeader: (name: string, value: string) => void; end: (body: string) => void }, next: () => void) => void) => void } }) => {
+    server.middlewares.use('/api/chat', (req, res, next) => {
+      void import('./src/assistant/proxy.ts').then(({ handleChatProxy, serverKeyFromEnv }) => {
+        if (req.method === 'GET') {
+          res.statusCode = 200
+          res.setHeader('content-type', 'application/json')
+          res.end(JSON.stringify({ configured: Boolean(serverKeyFromEnv()) }))
+          return
+        }
+        if (req.method !== 'POST') {
+          next()
+          return
+        }
+        const chunks: Buffer[] = []
+        const request = req as typeof req & { on: (event: string, listener: (chunk: Buffer) => void) => void }
+        request.on('data', (chunk) => chunks.push(chunk))
+        request.on('end', () => {
+          void handleChatProxy({
+            ip: req.socket.remoteAddress ?? 'local',
+            bodyText: Buffer.concat(chunks).toString('utf8'),
+            serverKey: serverKeyFromEnv(),
+          }).then((result: { status: number; body: string; contentType: string }) => {
+            res.statusCode = result.status
+            res.setHeader('content-type', result.contentType)
+            res.end(result.body)
+          })
+        })
+      })
+    })
+  }
+  return {
+    name: 'assistant-proxy',
+    configureServer: attach,
+    configurePreviewServer: attach,
+  }
+}
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), assistantProxy()],
   test: {
     environment: 'node',
     testTimeout: 30_000,

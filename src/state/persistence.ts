@@ -155,11 +155,25 @@ export function saveClientBook(
 }
 
 export function exportClientBook(book: ClientBook): string {
-  return JSON.stringify({ ...book, version: 3 }, null, 2)
+  let memory: unknown = undefined
+  try {
+    const raw = localStorage.getItem('finplanner.memory.v1')
+    memory = raw ? JSON.parse(raw) : undefined
+  } catch {
+    memory = undefined
+  }
+  return JSON.stringify({ ...book, version: 3, memory }, null, 2)
 }
 
 export function importClientBook(raw: string): ClientBook {
   const parsed: unknown = JSON.parse(raw)
+  if (parsed && typeof parsed === 'object' && 'memory' in parsed) {
+    try {
+      localStorage.setItem('finplanner.memory.v1', JSON.stringify((parsed as { memory: unknown }).memory))
+    } catch {
+      // Memory import is optional. The plan itself can still load.
+    }
+  }
   const book = clientBookSchema.safeParse(parsed)
   const single = planSchema.safeParse(parsed)
   if (!book.success && !single.success) {

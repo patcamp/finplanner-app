@@ -9,6 +9,7 @@ import { formatMoney, formatPercent } from '../lib/format'
 import { supportedSpendingLabel } from '../lib/copy'
 import type { Plan } from '../types/plan'
 import type { ResultSummary } from '../types/result'
+import { AssistantPanel } from './AssistantPanel'
 import { FanChart } from './FanChart'
 
 interface PresentModeProps {
@@ -27,8 +28,9 @@ const SLIDES = [
   'Stress tests',
 ] as const
 
-export function PresentMode({ plan, baseResult, onExit }: PresentModeProps) {
+export function PresentMode({ plan, baseResult, onPlanChange, onExit }: PresentModeProps) {
   const [stepIndex, setStepIndex] = useState(0)
+  const [assistantOpen, setAssistantOpen] = useState(false)
   const shown = baseResult
   const goal = retirementGoal(plan)
 
@@ -62,6 +64,9 @@ export function PresentMode({ plan, baseResult, onExit }: PresentModeProps) {
               onClick={() => setStepIndex((index) => Math.min(SLIDES.length - 1, index + 1))}
             >
               Next
+            </button>
+            <button type="button" className="ghost-button" onClick={() => setAssistantOpen(true)}>
+              Advisor assistant
             </button>
             <button type="button" className="solid-button" onClick={onExit}>
               Back to plan
@@ -258,6 +263,15 @@ export function PresentMode({ plan, baseResult, onExit }: PresentModeProps) {
           </aside>
         </div>
       </div>
+      {assistantOpen ? (
+        <AssistantPanel
+          clientId={plan.household.id}
+          plan={plan}
+          discreet
+          onPlanChange={onPlanChange}
+          onClose={() => setAssistantOpen(false)}
+        />
+      ) : null}
     </div>
   )
 }
