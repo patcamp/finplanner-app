@@ -14,7 +14,7 @@ import { useClientBook } from './hooks/useClientBook'
 import { useHashRoute } from './hooks/useHashRoute'
 import { useSimulation } from './hooks/useSimulation'
 
-import { MEETING_BASE_OPTIONS, MEETING_SPENDING_OPTIONS } from './engine/meetingRun'
+import { MEETING_BASE_OPTIONS, MEETING_SPENDING_OPTIONS, stopBookSimulations } from './engine/meetingRun'
 
 const BASE_OPTIONS = MEETING_BASE_OPTIONS
 const DRIVER_OPTIONS = {
@@ -47,21 +47,24 @@ export default function App() {
   const plan = client?.plan ?? null
   const needsSimulation = route.name === 'plan' || route.name === 'present' || route.name === 'report'
   const { result: headline, pending } = useSimulation(needsSimulation ? plan : null, undefined, BASE_OPTIONS)
-  const { result: detailed } = useSimulation(headline ? plan : null, undefined, DRIVER_OPTIONS)
-  const { result: spending } = useSimulation(detailed ? plan : null, undefined, SPENDING_OPTIONS)
+  const { result: spending } = useSimulation(needsSimulation ? plan : null, undefined, SPENDING_OPTIONS)
+  const { result: detailed } = useSimulation(spending ? plan : null, undefined, DRIVER_OPTIONS)
   const spendingReady = Boolean(spending)
-  const result =
-    headline && detailed
-      ? {
-          ...headline,
-          key_drivers: detailed.key_drivers,
-          supported_annual_spending: spending?.supported_annual_spending ?? headline.supported_annual_spending,
-          supported_spending_above_bound:
-            spending?.supported_spending_above_bound ?? headline.supported_spending_above_bound,
-          supported_spending_bound: spending?.supported_spending_bound ?? headline.supported_spending_bound,
-          success_range: spending?.success_range ?? headline.success_range,
-        }
-      : headline
+  const result = headline
+    ? {
+        ...headline,
+        key_drivers: detailed?.key_drivers ?? headline.key_drivers,
+        supported_annual_spending: spending?.supported_annual_spending ?? headline.supported_annual_spending,
+        supported_spending_above_bound:
+          spending?.supported_spending_above_bound ?? headline.supported_spending_above_bound,
+        supported_spending_bound: spending?.supported_spending_bound ?? headline.supported_spending_bound,
+        success_range: spending?.success_range ?? headline.success_range,
+      }
+    : headline
+
+  useEffect(() => {
+    if (needsSimulation) stopBookSimulations()
+  }, [needsSimulation])
 
   const openClient = store.openClient
 

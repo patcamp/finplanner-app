@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { simulatePlanAsync } from '../engine/simulateClient'
+import { readSimulationCache, simulatePlanCached, simulationCacheKey } from '../engine/simulationCache'
 import type { SimulationOptions } from '../engine/simulate'
 import type { Plan, Scenario } from '../types/plan'
 import type { ResultSummary } from '../types/result'
@@ -9,7 +9,8 @@ export function useSimulation(
   scenario?: Scenario,
   options?: SimulationOptions,
 ) {
-  const [result, setResult] = useState<ResultSummary | null>(null)
+  const key = plan ? simulationCacheKey(plan, scenario, options) : ''
+  const [result, setResult] = useState<ResultSummary | null>(() => (key ? readSimulationCache(key) ?? null : null))
   const [pending, setPending] = useState(false)
 
   useEffect(() => {
@@ -18,12 +19,18 @@ export function useSimulation(
       setPending(false)
       return
     }
+    const cached = readSimulationCache(key)
+    if (cached) {
+      setResult(cached)
+      setPending(false)
+      return
+    }
     let cancelled = false
     setResult(null)
     queueMicrotask(() => {
       if (!cancelled) setPending(true)
     })
-    simulatePlanAsync(plan, options, scenario)
+    simulatePlanCached(plan, options, scenario)
       .then((next) => {
         if (!cancelled) {
           setResult(next)
@@ -36,7 +43,7 @@ export function useSimulation(
     return () => {
       cancelled = true
     }
-  }, [plan, scenario, options])
+  }, [plan, scenario, options, key])
 
   return { result, pending }
 }

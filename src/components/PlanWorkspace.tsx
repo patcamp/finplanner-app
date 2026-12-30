@@ -8,7 +8,7 @@ import {
   retirementSpending,
 } from '../data/defaults'
 import { COMPARISON_PICKER_IDS, STRESS_SCENARIO_IDS } from '../data/scenarios'
-import { simulatePlanAsync } from '../engine/simulateClient'
+import { readSimulationCache, simulatePlanCached, simulationCacheKey } from '../engine/simulationCache'
 import { findScenario } from '../engine/scenarios'
 import { supportedSpendingLabel } from '../lib/copy'
 import { formatMoney, formatMoneyExact, formatPercent, formatSignedMoney, formatSignedPoints } from '../lib/format'
@@ -150,7 +150,14 @@ export function PlanWorkspace({
   useEffect(() => {
     if (tab !== 'strategies') return
     let cancelled = false
-    simulatePlanAsync(plan, { includeDrivers: false, includeComparisons: true }).then((summary) => {
+    const options = { includeDrivers: false, includeComparisons: true }
+    const key = simulationCacheKey(plan, undefined, options)
+    const cached = readSimulationCache(key)
+    if (cached) {
+      setStrategyResult(cached)
+      return
+    }
+    simulatePlanCached(plan, options).then((summary) => {
       if (!cancelled) setStrategyResult(summary)
     })
     return () => {
@@ -165,7 +172,13 @@ export function PlanWorkspace({
 
     ids.forEach((id) => {
       const scenario = findScenario(plan, id)
-      simulatePlanAsync(plan, LIVE_OPTIONS, scenario).then((summary) => {
+      const key = simulationCacheKey(plan, scenario, LIVE_OPTIONS)
+      const cached = readSimulationCache(key)
+      if (cached) {
+        setScenarioResults((current) => ({ ...current, [id]: cached }))
+        return
+      }
+      simulatePlanCached(plan, LIVE_OPTIONS, scenario).then((summary) => {
         if (!cancelled) {
           setScenarioResults((current) => ({ ...current, [id]: summary }))
         }
@@ -443,6 +456,9 @@ export function PlanWorkspace({
                 >
                   What moves the plan
                 </button>
+                {driversOpen && result.key_drivers.length === 0 ? (
+                  <p className="metric-skeleton">Calculating…</p>
+                ) : null}
                 {driversOpen
                   ? result.key_drivers.map((driver) => (
                       <div key={driver.id} className="driver-row">
