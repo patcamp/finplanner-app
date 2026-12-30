@@ -7,10 +7,12 @@ export type AppRoute =
   | { name: 'plan'; clientId: string }
   | { name: 'present'; clientId: string }
   | { name: 'report'; clientId: string }
+  | { name: 'settings' }
 
 function parseHash(hash: string): AppRoute {
   const path = hash.replace(/^#/, '') || '/clients'
   const parts = path.split('/').filter(Boolean)
+  if (parts[0] === 'settings') return { name: 'settings' }
   if (parts[0] !== 'clients' || parts.length === 1) return { name: 'clients' }
   const clientId = decodeURIComponent(parts[1] ?? '')
   const view = parts[2] ?? 'plan'
@@ -23,6 +25,7 @@ function parseHash(hash: string): AppRoute {
 
 export function routeToHash(route: AppRoute): string {
   if (route.name === 'clients') return '#/clients'
+  if (route.name === 'settings') return '#/settings'
   return `#/clients/${encodeURIComponent(route.clientId)}/${route.name}`
 }
 

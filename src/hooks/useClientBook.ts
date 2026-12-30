@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createBlankPlan, createHnwSamplePlan, createSamplePlan } from '../data/defaults'
 import { createDemoBookPlans } from '../data/demoHouseholds'
+import { addDaysIso, todayIso } from '../lib/dates'
 import {
   duplicateClient,
   exportClientBook,
@@ -127,6 +128,7 @@ export function useClientBook() {
 
   const restoreSample = () => {
     const plan = createSamplePlan()
+    plan.household.meeting_date = addDaysIso(todayIso(), 7)
     setBook((current) => {
       const withoutSample = current.clients.filter(
         (client) => client.plan.household.primary_client_name !== 'Jordan Hale',
@@ -142,6 +144,7 @@ export function useClientBook() {
 
   const restoreHnwSample = () => {
     const plan = createHnwSamplePlan()
+    plan.household.meeting_date = addDaysIso(todayIso(), 14)
     setBook((current) => {
       const withoutSample = current.clients.filter(
         (client) => client.plan.household.id !== plan.household.id,

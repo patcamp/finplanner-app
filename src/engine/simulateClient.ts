@@ -1,3 +1,4 @@
+import { createSamplePlan } from '../data/defaults'
 import type { Plan, Scenario } from '../types/plan'
 import type { ResultSummary } from '../types/result'
 import {
@@ -52,6 +53,14 @@ function poolWorker(index: number): Worker {
   if (existing) return existing
   const worker = new Worker(new URL('./trialWorker.ts', import.meta.url), { type: 'module' })
   trialPool[index] = worker
+  worker.postMessage({
+    id: -1 - index,
+    plan: createSamplePlan(),
+    trials: 1,
+    seed: 1,
+    start: 0,
+    count: 1,
+  })
   return worker
 }
 

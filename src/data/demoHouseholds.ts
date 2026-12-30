@@ -1,4 +1,5 @@
 import { clonePlan } from '../engine/scenarios'
+import { addDaysIso, todayIso } from '../lib/dates'
 import type { Plan } from '../types/plan'
 import { createHnwSamplePlan, createSamplePlan } from './defaults'
 
@@ -113,12 +114,20 @@ export function createWidowIraPlan(): Plan {
   return plan
 }
 
-export function createDemoBookPlans(): Plan[] {
+export function createDemoBookPlans(today = todayIso()): Plan[] {
   const hale = createSamplePlan()
   const voss = createHnwSamplePlan()
   hale.assumptions.notes = DEMO_NOTE
   voss.assumptions.notes = DEMO_NOTE
-  return [hale, voss, createRsuCouplePlan(), createLiquidityOwnerPlan(), createWidowIraPlan()]
+  hale.household.meeting_date = addDaysIso(today, 7)
+  voss.household.meeting_date = addDaysIso(today, 14)
+  const chen = createRsuCouplePlan()
+  const okonkwo = createLiquidityOwnerPlan()
+  const brennan = createWidowIraPlan()
+  chen.household.meeting_date = addDaysIso(today, 21)
+  okonkwo.household.meeting_date = addDaysIso(today, 28)
+  brennan.household.meeting_date = addDaysIso(today, -12)
+  return [hale, voss, chen, okonkwo, brennan]
 }
 
 export function isDemonstrationPlan(plan: Plan): boolean {

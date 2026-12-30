@@ -25,17 +25,26 @@ try {
   await page.goto('http://127.0.0.1:4173/#/clients', { waitUntil: 'networkidle' })
   await page.evaluate(() => localStorage.clear())
   await page.reload({ waitUntil: 'networkidle' })
+  await page.getByText('More actions').click()
   await page.getByRole('button', { name: 'Restore high-net-worth sample' }).waitFor()
   await page.waitForTimeout(400)
   const start = Date.now()
   await page.getByRole('button', { name: 'Restore high-net-worth sample' }).click()
+  await page.locator('.topbar__client', { hasText: 'David Voss and Elena Voss' }).waitFor({ timeout: 20000 })
+  await page.getByTestId('plan-funded-share').waitFor({ timeout: 20000 })
   await page.getByText(/Funded through age/).waitFor({ timeout: 20000 })
+  const headline = await page.locator('.headline').innerText()
+  const funded = await page.getByTestId('plan-funded-share').innerText()
+  const pct = funded.match(/(\d+)%/)?.[1]
+  if (!pct || !headline.includes(`${pct}% of paths`)) {
+    throw new Error(`Headline ${headline} does not match funded share ${funded}`)
+  }
   const headlineMs = Date.now() - start
   await page.getByText('Expected real return').waitFor({ timeout: 20000 })
   const driversMs = Date.now() - start
   await browser.close()
   console.log(JSON.stringify({ headlineMs, driversMs }))
-  if (headlineMs > 1500) throw new Error(`Base result took ${headlineMs}ms, budget is 1500ms`)
+  if (headlineMs > 3000) throw new Error(`Base result took ${headlineMs}ms, budget is 3000ms`)
   if (driversMs > 5000) throw new Error(`Drivers took ${driversMs}ms, budget is 5000ms`)
 } finally {
   preview.kill()

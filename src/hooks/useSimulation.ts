@@ -14,9 +14,12 @@ export function useSimulation(
 
   useEffect(() => {
     if (!plan) {
+      setResult(null)
+      setPending(false)
       return
     }
     let cancelled = false
+    setResult(null)
     queueMicrotask(() => {
       if (!cancelled) setPending(true)
     })
