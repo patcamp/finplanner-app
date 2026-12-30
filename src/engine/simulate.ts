@@ -757,7 +757,7 @@ function stepYear(
     }, lookbackMagi)
     taxTotal = lastTax.totalTax
   } else {
-    for (let i = 0; i < 8; i += 1) {
+    for (let i = 0; i < 5; i += 1) {
       const snapshot = { ...sleeves }
       const drawn = withdrawFromSleeves(
         snapshot,
@@ -1573,7 +1573,7 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
   const meanEnding =
     endings.reduce((sum, value) => sum + value, 0) / Math.max(1, endings.length)
   const supported = includeSupportedSpending
-    ? monteCarloSupportedSpending(inputs.plan, { trials: Math.min(trials, 80), seed })
+    ? monteCarloSupportedSpending(inputs.plan, { trials: Math.min(trials, 200), seed })
     : {
         amount: 0,
         above_bound: false,
