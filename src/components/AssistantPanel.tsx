@@ -29,6 +29,11 @@ const QUICK_ACTIONS = [
   { id: 'prep', label: 'Meeting prep brief', prompt: 'Prepare a meeting prep brief: what changed, open decisions, and risks.' },
   { id: 'funded', label: 'Why funded share changed', prompt: 'Why did the funded share change?' },
   { id: 'whatif', label: 'Build a what-if', prompt: 'Retire at 62 and move to Florida.' },
+  { id: 'earlier', label: 'Retire earlier', prompt: 'What if retirement starts earlier?' },
+  { id: 'purchase', label: 'Large purchase', prompt: 'What if we make a large purchase?' },
+  { id: 'decline', label: 'Market decline', prompt: 'What if there is a market decline in the first year?' },
+  { id: 'spending', label: 'Supported spending', prompt: 'What supported spending does the plan engine compute?' },
+  { id: 'risks', label: 'Plan risks', prompt: 'What are the plan risks?' },
   { id: 'notes', label: 'Draft meeting notes', prompt: 'Draft follow-up meeting notes.' },
   { id: 'next', label: 'Next conversations', prompt: 'Suggest the next planning conversations, including Roth, IRMAA, estate exemption, and concentrated stock.' },
 ] as const

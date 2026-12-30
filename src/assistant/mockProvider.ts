@@ -5,6 +5,41 @@ export function mockChat(request: ChatRequest): ChatResponse {
   const userText = [...request.messages].reverse().find((message) => message.role === 'user')?.content ?? ''
   const toolMessages = request.messages.filter((message) => message.role === 'tool')
   if (toolMessages.length === 0) {
+    if (/supported spending/i.test(userText)) {
+      return {
+        model: request.model,
+        content: '',
+        toolCalls: [{ id: 'call-spending', name: 'get_supported_spending', arguments: '{}' }],
+      }
+    }
+    if (/earlier|retire at/i.test(userText) && !/florida/i.test(userText)) {
+      return {
+        model: request.model,
+        content: '',
+        toolCalls: [{ id: 'call-earlier', name: 'run_earlier_retirement', arguments: '{}' }],
+      }
+    }
+    if (/purchase|vacation home/i.test(userText)) {
+      return {
+        model: request.model,
+        content: '',
+        toolCalls: [{ id: 'call-purchase', name: 'run_large_purchase', arguments: '{}' }],
+      }
+    }
+    if (/market decline|market drop/i.test(userText)) {
+      return {
+        model: request.model,
+        content: '',
+        toolCalls: [{ id: 'call-decline', name: 'run_market_decline', arguments: '{}' }],
+      }
+    }
+    if (/plan risks|what could go wrong/i.test(userText)) {
+      return {
+        model: request.model,
+        content: '',
+        toolCalls: [{ id: 'call-risks', name: 'get_plan_risks', arguments: '{}' }],
+      }
+    }
     if (/retire at 62|florida|what-if|what if/i.test(userText)) {
       return {
         model: request.model,

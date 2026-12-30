@@ -99,6 +99,25 @@ describe('assistant grounding and privacy', () => {
     ).toThrow()
   })
 
+  it('computes earlier retirement, a purchase, a decline, spending, and risks in the engine', () => {
+    const plan = createHnwSamplePlan()
+    const context = { clientId: plan.household.id, plan, memory: emptyMemoryBook() }
+    const spending = runTool('get_supported_spending', '{}', context).result as { source: string; supportedSpending: number }
+    const earlier = runTool('run_earlier_retirement', '{}', context).result as { retirementAge: number; source: string }
+    const purchase = runTool('run_large_purchase', '{"amount":1000000}', context).result as { fundedPercent: number; baseFundedPercent: number }
+    const decline = runTool('run_market_decline', '{}', context).result as { fundedPercent: number; baseFundedPercent: number }
+    const risks = runTool('get_plan_risks', '{}', context).result as { source: string; risks: unknown[]; declineFundedPercent: number }
+    expect(spending.source).toBe('computed by the plan engine')
+    expect(spending.supportedSpending).toBeGreaterThan(0)
+    expect(earlier.source).toBe('computed by the plan engine')
+    expect(earlier.retirementAge).toBe(64)
+    expect(purchase.fundedPercent).toBeLessThanOrEqual(purchase.baseFundedPercent)
+    expect(decline.fundedPercent).toBeLessThan(decline.baseFundedPercent)
+    expect(risks.source).toBe('computed by the plan engine')
+    expect(risks.declineFundedPercent).toBe(decline.fundedPercent)
+    expect(risks.risks.length).toBeGreaterThan(0)
+  }, 120_000)
+
   it('uses the practice provider without a network call', () => {
     const response = mockChat({
       model: 'practice-mock',
