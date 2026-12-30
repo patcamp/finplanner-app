@@ -19,6 +19,8 @@ Other commands:
 
 ```bash
 npm test
+npm run test:coverage
+npm run test:perf
 npm run build
 npm run lint
 npm run preview

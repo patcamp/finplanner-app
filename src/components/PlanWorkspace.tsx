@@ -430,6 +430,35 @@ export function PlanWorkspace({
                   ))}
                 </tbody>
               </table>
+              <h3>Planning actions</h3>
+              <p className="lede">
+                Each row turns on one action and compares lifetime taxes and ending wealth with the current plan.
+                Loss harvesting banks losses from down years. Asset location keeps bond-like returns inside tax-deferred accounts.
+                Net unrealized appreciation taxes employer-stock basis as ordinary income and the growth as a long-term gain.
+              </p>
+              {(strategyResult ?? result).roth_five_year_warning ? (
+                <p className="assumption-note">{(strategyResult ?? result).roth_five_year_warning}</p>
+              ) : null}
+              <table className="data-table data-table--dense">
+                <thead>
+                  <tr>
+                    <th>Action</th>
+                    <th>Lifetime taxes</th>
+                    <th>Ending wealth</th>
+                    <th>Funded</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {((strategyResult ?? result).planning_comparison ?? []).map((row) => (
+                    <tr key={row.id}>
+                      <td>{row.name}</td>
+                      <td>{formatMoney(row.lifetime_taxes)}</td>
+                      <td>{formatMoney(row.ending_after_tax_wealth)}</td>
+                      <td>{Math.round(row.funded_share * 100)}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
               {(strategyResult ?? result).concentrated_hold_ending > 0 ? (
                 <p className="assumption-note">
                   Holding the concentrated stock leaves about{' '}

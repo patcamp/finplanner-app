@@ -18,5 +18,9 @@ The projection runs an annual planning computation based on the 2026 federal rul
 - Future indexed amounts stay constant in today's dollars. Statutory dollar thresholds that Congress did not index decline in real terms.
 - The Joint Life RMD table is approximated when a spouse is more than 10 years younger.
 - New York supplemental recapture is a phase-in toward tax at the top rate reached, not the full IT-201 recapture worksheet.
-- Charitable carryforwards are tracked inside a year only when the projection passes them forward. The current projection passes the annual gift amounts, not a multi-year carryforward balance.
+- Charitable gifts above the AGI limit carry forward for later projection years, separately for cash and appreciated property.
+- Tax-loss harvesting realizes losses in down years, banks the carryforward, applies the $3,000 ordinary offset, and resets basis to market value.
+- Asset location gives tax-deferred accounts a bond-like return 1.5 points below the portfolio return, and leaves taxable and Roth accounts in the portfolio return.
+- Net unrealized appreciation moves employer stock out of the 401(k) at retirement. Basis is ordinary income that year. Later sales of the appreciation are long-term gains. The employer-stock market value is estimated as five times basis when a separate market value is not entered.
+- Roth conversions start a five-year clock. Before age 59½, converted amounts are held back from withdrawals.
 - IRMAA in the first two years cannot look back before the plan starts.

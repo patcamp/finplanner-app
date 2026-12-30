@@ -30,6 +30,9 @@ export const DEFAULT_TAX: TaxSettings = {
   mortgage_interest: 0,
   charitable_cash: 0,
   law_change: 'current',
+  tax_loss_harvest: false,
+  asset_location: false,
+  nua_election: false,
 }
 
 export const DEFAULT_WITHDRAWALS: WithdrawalSettings = {
@@ -101,6 +104,7 @@ function ensureAccounts(plan: Plan): Account[] {
       owner: account.owner ?? 'joint',
       current_value: Math.max(0, account.current_value ?? 0),
       cost_basis: account.cost_basis,
+      employer_stock_basis: account.employer_stock_basis,
       notes: account.notes,
     }))
   }

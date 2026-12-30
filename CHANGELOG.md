@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0
+
+- Sped up the meeting run with a trial worker pool and a later driver pass.
+- Raised engine and tax line-coverage gates to 90%.
+- Added tax-loss harvesting, asset location, NUA, Roth five-year holdbacks, and charitable carryforwards.
+
 ## 2.1.0
 
 - Corrected AMT so tentative minimum tax keeps preferential rates on gains and qualified dividends, and AMT owed is only the excess over regular tax.

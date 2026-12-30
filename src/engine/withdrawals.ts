@@ -6,6 +6,7 @@ export interface SleeveBalances {
   taxableBasis: number
   traditional: number
   roth: number
+  rothUnseasoned?: number
   hsa: number
   college: number
   concentrated: number
@@ -36,6 +37,7 @@ export function emptySleeves(): SleeveBalances {
     taxableBasis: 0,
     traditional: 0,
     roth: 0,
+    rothUnseasoned: 0,
     hsa: 0,
     college: 0,
     concentrated: 0,
