@@ -129,6 +129,10 @@ export function PresentMode({ plan, baseResult, onExit }: PresentModeProps) {
             {stepIndex === 2 ? (
               <>
                 <h1>Cash flow and taxes</h1>
+                <p className="support-copy">
+                  Age {shown.retirement_age}: AGI {formatMoney(shown.cash_flow.find((row) => row.age === shown.retirement_age)?.agi ?? 0)},
+                  bracket room {formatMoney(shown.cash_flow.find((row) => row.age === shown.retirement_age)?.bracket_headroom ?? 0)}.
+                </p>
                 <table className="data-table data-table--dense">
                   <thead>
                     <tr>
