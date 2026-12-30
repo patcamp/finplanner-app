@@ -17,6 +17,11 @@ const FAST = {
 
 export const TOOL_DEFINITIONS: ToolDefinition[] = [
   { name: 'get_plan_summary', description: 'Return funded share, spending, and supported spending from the plan engine.', parameters: { type: 'object', properties: {} } },
+  { name: 'get_supported_spending', description: 'Return supported annual spending and the spending goal from the plan engine.', parameters: { type: 'object', properties: {} } },
+  { name: 'run_earlier_retirement', description: 'Recompute the plan if retirement starts earlier. Optional retirementAge. Defaults to two years earlier.', parameters: { type: 'object', properties: { retirementAge: { type: 'number' } } } },
+  { name: 'run_large_purchase', description: 'Recompute the plan with a one-time purchase. Optional amount and age. Defaults to a $1,000,000 purchase at retirement.', parameters: { type: 'object', properties: { amount: { type: 'number' }, age: { type: 'number' } } } },
+  { name: 'run_market_decline', description: 'Recompute the plan after a market decline in the first year. Optional drawdown from 0 to 1. Defaults to 25%.', parameters: { type: 'object', properties: { drawdown: { type: 'number' } } } },
+  { name: 'get_plan_risks', description: 'Return the plan risks computed by the engine: funded share, high-impact drivers, and a first-year market decline.', parameters: { type: 'object', properties: {} } },
   { name: 'run_scenario', description: 'Run a what-if with optional retirement age, spending, Social Security age, Florida move, or Roth conversions.', parameters: { type: 'object', properties: {} } },
   { name: 'compare_scenarios', description: 'Compare the base plan with one saved scenario.', parameters: { type: 'object', properties: { scenarioId: { type: 'string' } } } },
   { name: 'explain_drivers', description: 'Return the ranked plan drivers.', parameters: { type: 'object', properties: {} } },
@@ -69,6 +74,19 @@ function summaryOf(plan: Plan) {
   }
 }
 
+function scenarioResult(plan: Plan, scenario: Scenario) {
+  const base = summaryOf(plan)
+  const result = simulateScenario(plan, scenario, FAST)
+  return {
+    source: 'computed by the plan engine',
+    name: scenario.name,
+    baseFundedPercent: base.fundedPercent,
+    fundedPercent: Math.round(result.success_rate * 100),
+    supportedSpending: Math.round(result.supported_annual_spending),
+    retirementAge: result.retirement_age,
+  }
+}
+
 function scenarioFromArgs(args: z.infer<typeof scenarioArgs>): Scenario {
   return {
     id: `assistant-${Date.now()}`,
@@ -87,6 +105,78 @@ export function runTool(name: string, rawArgs: string, context: ToolContext): To
   const parsedJson: unknown = rawArgs.trim() ? JSON.parse(rawArgs) : {}
   if (name === 'get_plan_summary') {
     return { result: summaryOf(context.plan) }
+  }
+  if (name === 'get_supported_spending') {
+    const result = simulatePlan(context.plan, FAST)
+    return {
+      result: {
+        source: 'computed by the plan engine',
+        supportedSpending: Math.round(result.supported_annual_spending),
+        spendingGoal: Math.round(retirementSpending(context.plan)),
+        aboveBound: result.supported_spending_above_bound,
+        fundedPercent: Math.round(result.success_rate * 100),
+      },
+    }
+  }
+  if (name === 'run_earlier_retirement') {
+    const args = z.object({ retirementAge: z.number().optional() }).parse(parsedJson)
+    const current = context.plan.household.members.find((member) => member.role === 'primary')
+    const retirementAge = args.retirementAge ?? Math.max(current?.current_age ?? 0, (current?.retirement_age ?? 65) - 2)
+    return {
+      result: scenarioResult(context.plan, {
+        id: 'assistant-earlier-retirement',
+        name: `Retire at ${retirementAge}`,
+        type: 'what_if',
+        overrides: { retirement_age: retirementAge },
+      }),
+    }
+  }
+  if (name === 'run_large_purchase') {
+    const args = z.object({ amount: z.number().optional(), age: z.number().optional() }).parse(parsedJson)
+    const amount = args.amount ?? 1_000_000
+    return {
+      result: scenarioResult(context.plan, {
+        id: 'assistant-large-purchase',
+        name: `Purchase of ${Math.round(amount)}`,
+        type: 'what_if',
+        overrides: { purchase_amount: amount, purchase_age: args.age },
+      }),
+    }
+  }
+  if (name === 'run_market_decline') {
+    const args = z.object({ drawdown: z.number().min(0).max(1).optional() }).parse(parsedJson)
+    const drawdown = args.drawdown ?? 0.25
+    return {
+      result: scenarioResult(context.plan, {
+        id: 'assistant-market-decline',
+        name: `${Math.round(drawdown * 100)}% market decline`,
+        type: 'what_if',
+        overrides: { opening_drawdown: drawdown },
+      }),
+    }
+  }
+  if (name === 'get_plan_risks') {
+    const result = simulatePlan(context.plan, { ...FAST, trials: 1, includeDrivers: true, includeSupportedSpending: false })
+    const decline = scenarioResult(context.plan, {
+      id: 'assistant-market-decline',
+      name: '25% market decline',
+      type: 'what_if',
+      overrides: { opening_drawdown: 0.25 },
+    })
+    return {
+      result: {
+        source: 'computed by the plan engine',
+        fundedPercent: Math.round(simulatePlan(context.plan, { ...FAST, includeSupportedSpending: false }).success_rate * 100),
+        declineFundedPercent: decline.fundedPercent,
+        risks: result.key_drivers
+          .filter((driver) => driver.impact === 'high' || driver.impact === 'medium')
+          .map((driver) => ({
+            label: driver.label,
+            impact: driver.impact,
+            explanation: driver.explanation,
+          })),
+      },
+    }
   }
   if (name === 'run_scenario') {
     const args = scenarioArgs.parse(parsedJson)

@@ -1310,6 +1310,14 @@ h2 {
 }
 @media (max-width: 767px) {
   .dashboard-grid { grid-template-columns: 1fr; }
+  .dashboard-grid--stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .dashboard-grid--stats .ui-card { padding: 10px; }
+  .dashboard-grid--stats .ui-stat { font-size: 18px; }
+  .dashboard-grid--stats .rail-note { display: none; }
+  .dashboard-grid--stats .dashboard-list { font-size: 11px; }
 }
 
 .section-toggle {

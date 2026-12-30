@@ -22,15 +22,45 @@ export function attentionReasons(plan: Plan, successRate: number | null, today: 
   return reasons
 }
 
-export function planningMilestones(plan: Plan): string[] {
-  const milestones: string[] = []
-  for (const member of plan.household.members) {
-    const birthYear = member.birth_year ?? new Date().getFullYear() - member.current_age
-    const rmdAge = rmdStartAge(birthYear)
-    if (member.current_age < rmdAge) milestones.push(`${member.name}: RMD starts at ${rmdAge}`)
-    if (member.current_age < 65) milestones.push(`${member.name}: Medicare at 65`)
+export interface PlanningMilestone {
+  label: string
+  year: number
+  yearsAway: number
+  text: string
+}
+
+function yearsPhrase(yearsAway: number): string {
+  if (yearsAway <= 0) return 'this year'
+  if (yearsAway === 1) return 'in 1 yr'
+  return `in ${yearsAway} yrs`
+}
+
+export function planningMilestones(plan: Plan, today = new Date().toISOString().slice(0, 10)): PlanningMilestone[] {
+  const currentYear = Number(today.slice(0, 4))
+  const milestones: PlanningMilestone[] = []
+  const seen = new Set<string>()
+  const add = (label: string, year: number) => {
+    const key = `${label}:${year}`
+    if (seen.has(key) || year < currentYear) return
+    seen.add(key)
+    const yearsAway = year - currentYear
+    milestones.push({
+      label,
+      year,
+      yearsAway,
+      text: `${label} ${year} (${yearsPhrase(yearsAway)})`,
+    })
   }
+
+  for (const member of plan.household.members) {
+    if (member.role === 'dependent') continue
+    const birthYear = member.birth_year ?? currentYear - member.current_age
+    const rmdAge = rmdStartAge(birthYear)
+    if (member.current_age < rmdAge) add('RMD begins', birthYear + rmdAge)
+    if (member.current_age < 65) add('Medicare begins', birthYear + 65)
+  }
+  const primary = primaryMember(plan)
   const ss = plan.income_streams.find((stream) => stream.type === 'social_security')
-  if (ss) milestones.push(`Social Security claiming at ${ss.start_age}`)
-  return milestones
+  if (ss && primary) add('Social Security begins', currentYear + (ss.start_age - primary.current_age))
+  return milestones.sort((a, b) => a.year - b.year || a.label.localeCompare(b.label))
 }

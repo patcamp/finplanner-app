@@ -3,7 +3,7 @@ import { householdLabel, portfolioValue, retirementSpending } from '../data/defa
 import { isDemonstrationPlan } from '../data/demoHouseholds'
 import { netWorthSummary } from '../engine/balanceSheet'
 import { attentionReasons, planningMilestones } from '../engine/bookInsights'
-import { fundedStatus } from '../engine/meetingRun'
+import { fundedDistribution, fundedStatus } from '../engine/meetingRun'
 import { useMeetingBook } from '../hooks/useMeetingBook'
 import { formatShortDate, todayIso } from '../lib/dates'
 import { formatMoney, formatMoneyExact } from '../lib/format'
@@ -72,18 +72,15 @@ export function ClientsPage({
       .filter((row) => row.reasons.length > 0)
   }, [clients, figuresFor, today])
 
-  const distribution = { onTrack: 0, watch: 0, attention: 0, pending: 0 }
-  for (const client of clients) {
-    const figures = figuresFor(client.plan)
-    if (!figures) distribution.pending += 1
-    else if (figures.successRate >= 0.9) distribution.onTrack += 1
-    else if (figures.successRate >= 0.8) distribution.watch += 1
-    else distribution.attention += 1
-  }
+  const distribution = fundedDistribution(clients.map((client) => figuresFor(client.plan)?.successRate))
+  const fundedReady = clients.length > 0 && distribution.pending === 0
 
-  const milestones = clients.flatMap((client) =>
-    planningMilestones(client.plan).slice(0, 2).map((item) => ({ client, item })),
-  ).slice(0, 6)
+  const milestones = clients
+    .flatMap((client) => {
+      const next = planningMilestones(client.plan, today)[0]
+      return next ? [{ client, item: next }] : []
+    })
+    .sort((a, b) => a.item.year - b.item.year || householdLabel(a.client.plan).localeCompare(householdLabel(b.client.plan)))
 
   return (
     <div className="page">
@@ -144,35 +141,56 @@ export function ClientsPage({
 
       {importError ? <p className="form-error">{importError}</p> : null}
 
-      <section className="dashboard-grid" aria-label="Book summary">
+      <section className="dashboard-grid dashboard-grid--stats" aria-label="Book summary">
         <Stat label="Households" value={clients.length} />
         <Stat label="Investable assets" value={formatMoney(investable)} />
-        <Stat label="Needs attention" value={attention.length} hint="Households with a planning flag and the reason." />
+        <Card label="Needs attention">
+          <p className="eyebrow">Needs attention</p>
+          <p className="ui-stat">{attention.length}</p>
+          {attention.length === 0 ? (
+            <p className="rail-note">No household currently has a planning flag.</p>
+          ) : (
+            <ul className="dashboard-list">
+              {attention.map(({ client, reasons }) => (
+                <li key={client.id}>
+                  <button type="button" className="text-button" onClick={() => onOpen(client.id)}>
+                    {householdLabel(client.plan)}
+                  </button>
+                  <span>{reasons.join(' · ')}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
       </section>
 
       <div className="dashboard-grid">
         <Card label="Funded status">
           <p className="eyebrow">Funded status</p>
-          <div className="stack-chart" role="img" aria-label="Funded status distribution">
-            {(
-              [
-                ['On track', distribution.onTrack],
-                ['Watch', distribution.watch],
-                ['Needs attention', distribution.attention],
-              ] as const
-            ).map(([label, count]) => (
-              <div key={label} className="stack-chart__row">
-                <span>{label}</span>
-                <span className="stack-chart__track">
-                  <span
-                    className="stack-chart__fill"
-                    style={{ width: `${clients.length ? (count / clients.length) * 100 : 0}%` }}
-                  />
-                </span>
-                <span className="num">{count}</span>
-              </div>
-            ))}
-          </div>
+          {fundedReady ? (
+            <div className="stack-chart" role="img" aria-label="Funded status distribution" data-testid="funded-status">
+              {(
+                [
+                  ['On track', distribution.onTrack],
+                  ['Watch', distribution.watch],
+                  ['Needs attention', distribution.attention],
+                ] as const
+              ).map(([label, count]) => (
+                <div key={label} className="stack-chart__row">
+                  <span>{label}</span>
+                  <span className="stack-chart__track">
+                    <span
+                      className="stack-chart__fill"
+                      style={{ width: `${clients.length ? (count / clients.length) * 100 : 0}%` }}
+                    />
+                  </span>
+                  <span className="num">{count}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <Skeleton label="Loading funded status" />
+          )}
         </Card>
         <Card label="AUM by household">
           <p className="eyebrow">AUM by household</p>
@@ -191,23 +209,6 @@ export function ClientsPage({
               )
             })}
           </div>
-        </Card>
-        <Card label="Needs attention">
-          <p className="eyebrow">Needs attention</p>
-          {attention.length === 0 ? (
-            <EmptyState title="No flags" detail="No household currently has a planning flag." />
-          ) : (
-            <ul className="dashboard-list">
-              {attention.map(({ client, reasons }) => (
-                <li key={client.id}>
-                  <button type="button" className="text-button" onClick={() => onOpen(client.id)}>
-                    {householdLabel(client.plan)}
-                  </button>
-                  <span>{reasons.join(' · ')}</span>
-                </li>
-              ))}
-            </ul>
-          )}
         </Card>
       </div>
 
@@ -244,11 +245,11 @@ export function ClientsPage({
           <p className="eyebrow">Milestones</p>
           <ul className="dashboard-list">
             {milestones.map(({ client, item }) => (
-              <li key={`${client.id}-${item}`}>
+              <li key={`${client.id}-${item.label}-${item.year}`}>
                 <button type="button" className="text-button" onClick={() => onOpen(client.id)}>
                   {householdLabel(client.plan)}
                 </button>
-                <span>{item}</span>
+                <span>{item.text}</span>
               </li>
             ))}
           </ul>

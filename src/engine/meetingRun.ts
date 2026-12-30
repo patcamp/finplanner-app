@@ -115,3 +115,23 @@ export function fundedStatus(rate: number): 'On track' | 'Watch' | 'Needs attent
   if (rate >= 0.8) return 'Watch'
   return 'Needs attention'
 }
+
+export function fundedDistribution(rates: Array<number | null | undefined>): {
+  onTrack: number
+  watch: number
+  attention: number
+  pending: number
+} {
+  const distribution = { onTrack: 0, watch: 0, attention: 0, pending: 0 }
+  for (const rate of rates) {
+    if (rate == null) {
+      distribution.pending += 1
+      continue
+    }
+    const status = fundedStatus(rate)
+    if (status === 'On track') distribution.onTrack += 1
+    else if (status === 'Watch') distribution.watch += 1
+    else distribution.attention += 1
+  }
+  return distribution
+}

@@ -11,6 +11,9 @@ test('dashboard funded share and supported spending match the plan headline', as
     const cells = [...document.querySelectorAll('[data-testid^="dashboard-spending-"]')]
     return cells.length === 5 && cells.every((cell) => /\$/.test(cell.textContent ?? ''))
   }, null, { timeout: 120_000 })
+  await page.getByTestId('funded-status').waitFor({ timeout: 120_000 })
+  const fundedCounts = await page.getByTestId('funded-status').locator('.num').allInnerTexts()
+  expect(fundedCounts.map(Number).reduce((sum, count) => sum + count, 0)).toBe(5)
 
   const dashboardScan = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
   expect(dashboardScan.violations, JSON.stringify(dashboardScan.violations, null, 2)).toEqual([])
