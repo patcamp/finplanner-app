@@ -15,6 +15,7 @@ import { FanChart } from './FanChart'
 interface PresentModeProps {
   plan: Plan
   baseResult: ResultSummary | null
+  spendingReady: boolean
   onPlanChange: (plan: Plan) => void
   onExit: () => void
 }
@@ -28,7 +29,7 @@ const SLIDES = [
   'Stress tests',
 ] as const
 
-export function PresentMode({ plan, baseResult, onPlanChange, onExit }: PresentModeProps) {
+export function PresentMode({ plan, baseResult, spendingReady, onPlanChange, onExit }: PresentModeProps) {
   const [stepIndex, setStepIndex] = useState(0)
   const [assistantOpen, setAssistantOpen] = useState(false)
   const [touchX, setTouchX] = useState<number | null>(null)
@@ -95,13 +96,19 @@ export function PresentMode({ plan, baseResult, onPlanChange, onExit }: PresentM
               <>
                 <h1>{goal?.name ?? 'Retirement lifestyle'}</h1>
                 <h2 className="headline">{shown.primary_outcome}</h2>
-                <p className="metric">
-                  {supportedSpendingLabel(
-                    shown.supported_annual_spending,
-                    shown.supported_spending_above_bound,
-                    shown.supported_spending_bound,
+                <p className="metric" data-testid="present-supported-spending">
+                  {spendingReady ? (
+                    <>
+                      {supportedSpendingLabel(
+                        shown.supported_annual_spending,
+                        shown.supported_spending_above_bound,
+                        shown.supported_spending_bound,
+                      )}
+                      <span> / year supported</span>
+                    </>
+                  ) : (
+                    <span className="metric-skeleton">Calculating supported spending…</span>
                   )}
-                  <span> / year supported</span>
                 </p>
                 <FanChart
                   bands={shown.confidence_band}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.5.1
+
+- Tightened the phone plan, tax, and Present screens so supported spending never shows as zero before it is calculated.
+
 ## 2.5.0
 
 - Added a phone layout with a bottom tab bar, stacked tables, a full-screen assistant, and swipeable Present mode.

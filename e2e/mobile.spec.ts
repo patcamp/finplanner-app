@@ -13,8 +13,8 @@ async function openSample(page: Page) {
   await page.goto('/#/clients')
   await page.evaluate(() => localStorage.clear())
   await page.reload()
-  await page.getByRole('button', { name: 'Restore sample couple' }).click()
-  await page.getByText('What moves the plan').waitFor({ timeout: 120_000 })
+  await page.getByRole('button', { name: 'Restore high-net-worth sample' }).click()
+  await page.getByTestId('plan-supported-spending').waitFor({ timeout: 120_000 })
 }
 
 test('mobile routes stay within the viewport and pass axe', async ({ page }) => {
@@ -31,7 +31,7 @@ test('mobile routes stay within the viewport and pass axe', async ({ page }) => 
 
   for (const route of routes) {
     await page.goto(route)
-    if (route.endsWith('/plan')) await page.getByText('What moves the plan').waitFor({ timeout: 120_000 })
+    if (route.endsWith('/plan')) await page.getByTestId('plan-supported-spending').waitFor({ timeout: 120_000 })
     if (route.endsWith('/present')) await page.getByText('Planning conversation').waitFor({ timeout: 120_000 })
     if (route.endsWith('/report')) await page.getByRole('button', { name: 'Share summary' }).waitFor({ timeout: 120_000 })
     await noHorizontalOverflow(page)
@@ -40,9 +40,18 @@ test('mobile routes stay within the viewport and pass axe', async ({ page }) => 
   }
 
   await page.goto(`/#/clients/${clientId}/plan`)
-  await page.getByText('What moves the plan').waitFor({ timeout: 120_000 })
-  for (const tab of ['Cash flow', 'Strategies', 'Estate', 'Scenarios', 'Stress', 'Tax']) {
-    await page.getByRole('tab', { name: tab }).click()
+  await expect(page.getByTestId('plan-supported-spending')).not.toContainText('Calculating', { timeout: 120_000 })
+  const planSpending = (await page.getByTestId('plan-supported-spending').innerText()).replace(/\s*\/ year\s*/, '').trim()
+  expect(planSpending).not.toBe('$0')
+  await page.goto(`/#/clients/${clientId}/present`)
+  await expect(page.getByTestId('present-supported-spending')).not.toContainText('Calculating', { timeout: 120_000 })
+  const presentSpending = (await page.getByTestId('present-supported-spending').innerText()).replace(/\s*\/ year supported\s*/, '').trim()
+  expect(presentSpending).toBe(planSpending)
+
+  await page.goto(`/#/clients/${clientId}/plan`)
+  await page.getByLabel('Plan section').waitFor()
+  for (const tab of ['cashflow', 'strategies', 'estate', 'scenarios', 'stress', 'tax']) {
+    await page.getByLabel('Plan section').selectOption(tab)
     await noHorizontalOverflow(page)
   }
 

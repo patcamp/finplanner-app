@@ -50,6 +50,7 @@ export default function App() {
   const { result: headline, pending } = useSimulation(plan, undefined, BASE_OPTIONS)
   const { result: detailed } = useSimulation(headline ? plan : null, undefined, DRIVER_OPTIONS)
   const { result: spending } = useSimulation(detailed ? plan : null, undefined, SPENDING_OPTIONS)
+  const spendingReady = Boolean(spending)
   const result =
     headline && detailed
       ? {
@@ -150,6 +151,7 @@ export default function App() {
         <PresentMode
           plan={plan}
           baseResult={result}
+          spendingReady={spendingReady}
           onPlanChange={onPlanChange}
           onExit={() => navigate({ name: 'plan', clientId: client.id })}
         />
@@ -163,12 +165,13 @@ export default function App() {
         plan={plan}
         result={result}
         pending={pending}
+        spendingReady={spendingReady}
         onPlanChange={onPlanChange}
         onPresent={() => navigate({ name: 'present', clientId: client.id })}
         onReport={() => navigate({ name: 'report', clientId: client.id })}
       />
     )
-  }, [route, missingClient, plan, client, store, navigate, result, pending, downloadExport])
+  }, [route, missingClient, plan, client, store, navigate, result, pending, spendingReady, downloadExport])
 
   if (route.name === 'present' && plan && client) {
     return body

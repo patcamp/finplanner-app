@@ -25,6 +25,7 @@ import {
 import type { Plan } from '../types/plan'
 import type { ResultSummary } from '../types/result'
 import { AssistantPanel } from './AssistantPanel'
+import { useMediaQuery } from '../hooks/useMediaQuery'
 import { FanChart } from './FanChart'
 import { NumberField } from './NumberField'
 
@@ -41,6 +42,7 @@ interface PlanWorkspaceProps {
   plan: Plan
   result: ResultSummary | null
   pending: boolean
+  spendingReady: boolean
   onPlanChange: (plan: Plan) => void
   onPresent: () => void
   onReport: () => void
@@ -55,11 +57,16 @@ export function PlanWorkspace({
   plan,
   result,
   pending,
+  spendingReady,
   onPlanChange,
   onPresent,
   onReport,
 }: PlanWorkspaceProps) {
   const [tab, setTab] = useState<WorkspaceTab>('projection')
+  const mobile = useMediaQuery('(max-width: 767px)')
+  const [adjustOpen, setAdjustOpen] = useState(false)
+  const [driversOpen, setDriversOpen] = useState(true)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [scenarioResults, setScenarioResults] = useState<Record<string, ResultSummary>>({})
   const [stressId, setStressId] = useState<string>(STRESS_SCENARIO_IDS[0])
   const [strategyResult, setStrategyResult] = useState<ResultSummary | null>(null)
@@ -154,6 +161,24 @@ export function PlanWorkspace({
           <p className="eyebrow">{householdLabel(plan)}</p>
           <h1>{goal?.name ?? 'Retirement lifestyle'}</h1>
         </div>
+        {mobile ? (
+          <label className="plan-section-picker">
+            Plan section
+            <select
+              aria-label="Plan section"
+              value={tab}
+              onChange={(event) => setTab(event.target.value as WorkspaceTab)}
+            >
+              <option value="projection">Projection</option>
+              <option value="cashflow">Cash flow</option>
+              <option value="strategies">Strategies</option>
+              <option value="estate">Estate</option>
+              <option value="scenarios">Scenarios</option>
+              <option value="stress">Stress</option>
+              <option value="tax">Tax</option>
+            </select>
+          </label>
+        ) : (
         <div className="workspace__tabs" role="tablist">
           {(
             [
@@ -178,6 +203,7 @@ export function PlanWorkspace({
             </button>
           ))}
         </div>
+        )}
         <div className="workspace__actions">
           <button type="button" className="ghost-button" onClick={onReport}>
             Report
@@ -191,8 +217,21 @@ export function PlanWorkspace({
         </div>
       </div>
 
+      {mobile ? (
+        <button type="button" className="adjust-plan-button" onClick={() => setAdjustOpen(true)}>
+          Adjust plan
+        </button>
+      ) : null}
       <div className="workspace__body">
-        <aside className="workspace__rail">
+        <aside className={`workspace__rail${mobile ? ' workspace__rail--sheet' : ''}${adjustOpen ? ' is-open' : ''}`}>
+          {mobile ? (
+            <div className="adjust-sheet__header">
+              <strong>Adjust plan</strong>
+              <button type="button" className="text-button" onClick={() => setAdjustOpen(false)}>
+                Done
+              </button>
+            </div>
+          ) : null}
           <NumberField
             compact
             id="rail-portfolio"
@@ -295,13 +334,19 @@ export function PlanWorkspace({
               <div className="headline-metrics">
                 <div>
                   <p className="eyebrow">Supported spending</p>
-                  <p className="metric">
-                    {supportedSpendingLabel(
-                      result.supported_annual_spending,
-                      result.supported_spending_above_bound,
-                      result.supported_spending_bound,
+                  <p className="metric" data-testid="plan-supported-spending">
+                    {spendingReady ? (
+                      <>
+                        {supportedSpendingLabel(
+                          result.supported_annual_spending,
+                          result.supported_spending_above_bound,
+                          result.supported_spending_bound,
+                        )}
+                        <span> / year</span>
+                      </>
+                    ) : (
+                      <span className="metric-skeleton">Calculating…</span>
                     )}
-                    <span> / year</span>
                   </p>
                 </div>
                 <div>
@@ -312,7 +357,9 @@ export function PlanWorkspace({
                   </p>
                 </div>
               </div>
-              <p className="support-copy">{result.success_range}</p>
+              <p className="support-copy">
+                {spendingReady ? result.success_range : 'Calculating supported spending…'}
+              </p>
               <FanChart
                 bands={result.confidence_band}
                 trajectory={result.trajectory}
@@ -320,17 +367,34 @@ export function PlanWorkspace({
                 compact
               />
               <div className="driver-list">
-                <p className="eyebrow">What moves the plan</p>
-                {result.key_drivers.map((driver) => (
-                  <div key={driver.id} className="driver-row">
-                    <strong>{driver.label}</strong>
-                    <span>{driver.value}</span>
-                    <span className={`impact impact--${driver.impact}`}>{driver.impact}</span>
-                    <p>{driver.explanation}</p>
-                  </div>
-                ))}
+                <button
+                  type="button"
+                  className="section-toggle"
+                  aria-expanded={driversOpen}
+                  onClick={() => setDriversOpen((open) => !open)}
+                >
+                  What moves the plan
+                </button>
+                {driversOpen
+                  ? result.key_drivers.map((driver) => (
+                      <div key={driver.id} className="driver-row">
+                        <strong>{driver.label}</strong>
+                        <span>{driver.value}</span>
+                        <span className={`impact impact--${driver.impact}`}>{driver.impact}</span>
+                        <p>{driver.explanation}</p>
+                      </div>
+                    ))
+                  : null}
               </div>
-              <p className="assumption-note">{REAL_RETURN_EXPLANATION}</p>
+              <button
+                type="button"
+                className="section-toggle"
+                aria-expanded={detailsOpen}
+                onClick={() => setDetailsOpen((open) => !open)}
+              >
+                Plan details
+              </button>
+              {detailsOpen ? <p className="assumption-note">{REAL_RETURN_EXPLANATION}</p> : null}
             </>
           ) : null}
 
@@ -665,8 +729,18 @@ export function PlanWorkspace({
 }
 
 function TaxPanel({ result }: { result: ResultSummary }) {
+  const mobile = useMediaQuery('(max-width: 767px)')
   const rows = result.cash_flow.filter((row) => row.living_spending > 0 || row.total_tax > 0).slice(0, 12)
   const focus = rows.find((row) => row.age === result.retirement_age + 4) ?? rows[0]
+  const [yearAge, setYearAge] = useState(focus?.age ?? 0)
+  const [allYears, setAllYears] = useState(false)
+  const selected = rows.find((row) => row.age === yearAge) ?? focus
+  const peak = rows.reduce<(typeof rows)[number] | null>(
+    (best, row) => (!best || row.total_tax > best.total_tax ? row : best),
+    null,
+  )
+  const irmaaYears = rows.filter((row) => row.irmaa > 0).length
+  const amtYears = rows.filter((row) => row.amt > 0).length
   return (
     <div className="tax-panel">
       <h2>Year-by-year tax detail</h2>
@@ -698,7 +772,59 @@ function TaxPanel({ result }: { result: ResultSummary }) {
           </div>
         </div>
       ) : null}
-      <div className="table-scroll">
+      {mobile ? (
+        <div className="tax-mobile">
+          <div className="metric-grid">
+            <div>
+              <p className="eyebrow">Lifetime tax</p>
+              <p>{formatMoney(result.lifetime_taxes)}</p>
+            </div>
+            <div>
+              <p className="eyebrow">Peak year</p>
+              <p>{peak ? `Age ${peak.age} · ${formatMoney(peak.total_tax)}` : '—'}</p>
+            </div>
+            <div>
+              <p className="eyebrow">IRMAA years</p>
+              <p>{irmaaYears}</p>
+            </div>
+            <div>
+              <p className="eyebrow">AMT years</p>
+              <p>{amtYears}</p>
+            </div>
+          </div>
+          <label className="plan-section-picker">
+            Tax year
+            <select
+              aria-label="Tax year"
+              value={selected?.age ?? ''}
+              onChange={(event) => setYearAge(Number(event.target.value))}
+            >
+              {rows.map((row) => (
+                <option key={row.age} value={row.age}>
+                  Age {row.age}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selected ? (
+            <article className="tax-year-card">
+              <h3>Age {selected.age}</h3>
+              <p>AGI {formatMoney(selected.agi)}</p>
+              <p>Taxable income {formatMoney(selected.taxable_income)}</p>
+              <p>Federal tax {formatMoney(selected.federal_tax)}</p>
+              <p>State tax {formatMoney(selected.state_tax)}</p>
+              <p>AMT {formatMoney(selected.amt)}</p>
+              <p>IRMAA {formatMoney(selected.irmaa)}</p>
+              <p>Bracket headroom {formatMoney(selected.bracket_headroom)}</p>
+              <p>Effective rate {formatPercent(selected.effective_rate)}</p>
+            </article>
+          ) : null}
+          <button type="button" className="secondary-button" onClick={() => setAllYears((open) => !open)}>
+            {allYears ? 'Hide all years' : 'All years'}
+          </button>
+        </div>
+      ) : null}
+      <div className={`table-scroll${mobile && !allYears ? ' tax-table-desktop-only' : ''}`}>
         <table className="data-table data-table--dense">
           <thead>
             <tr>

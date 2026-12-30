@@ -1009,8 +1009,73 @@ h2 {
   .report-print { display: none; }
   .report-share { display: inline-flex; }
   .report-share-note { display: block; margin: 8px 0 0; }
+  .workspace__rail--sheet {
+    display: none;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 25;
+    max-height: 78dvh;
+    overflow: auto;
+    border-radius: 16px 16px 0 0;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+    box-shadow: 0 -8px 24px color-mix(in srgb, var(--navy) 18%, transparent);
+  }
+  .workspace__rail--sheet.is-open { display: block; }
+  .adjust-plan-button {
+    position: sticky;
+    top: 8px;
+    z-index: 6;
+    width: 100%;
+    min-height: 44px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--navy);
+    color: white;
+  }
+  .adjust-sheet__header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .driver-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: white;
+  }
+  .driver-row p { grid-column: auto; }
+  .section-toggle, .plan-section-picker select, .tax-year-card {
+    width: 100%;
+  }
+  .tax-table-desktop-only { display: none; }
+  .metric-skeleton { color: var(--text-secondary); }
   .modal { padding: 12px; align-items: end; }
   .modal__card { width: 100%; }
+}
+
+@media (min-width: 768px) and (max-width: 1024px) {
+  .workspace__body { grid-template-columns: 220px minmax(0, 1fr); }
+  .workspace__bar { grid-template-columns: 1fr; }
+  .topbar { gap: 8px; padding: 0 12px; }
+  .topbar__client { display: none; }
+  .driver-row { grid-template-columns: 120px 72px 56px minmax(0, 1fr); }
+}
+
+.section-toggle {
+  border: 0;
+  background: transparent;
+  color: var(--navy);
+  font-weight: 700;
+  text-align: left;
+  padding: 8px 0;
+  min-height: 44px;
+}
+.plan-section-picker { display: grid; gap: 4px; }
+.tax-year-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  background: white;
 }
 
 @media print {
