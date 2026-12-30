@@ -13,6 +13,7 @@ import type { ClientBook, Plan } from '../types/plan'
 import { getSupabase } from '../cloud/client'
 import { pullMemory, pullRemoteBook, pushMemory, pushRemoteBook, softDeleteRemoteClient } from '../cloud/remote'
 import { mergeClientBooks, shouldOfferImport } from '../cloud/sync'
+import { recordAuditEvent } from '../enterprise/audit'
 
 export function useClientBook() {
   const [book, setBook] = useState<ClientBook>(() => loadClientBook())
@@ -67,6 +68,7 @@ export function useClientBook() {
   }, [book])
 
   const updatePlan = (clientId: string, plan: Plan) => {
+    recordAuditEvent({ action: 'plan_change', clientId, detail: 'Plan updated' })
     setBook((current) => ({
       ...current,
       activeClientId: clientId,

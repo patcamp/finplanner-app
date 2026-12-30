@@ -35,6 +35,9 @@ export function savePortalVisibility(clientId: string, visibility: PortalVisibil
   }
   parsed[clientId] = visibility
   localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed))
+  void import('../enterprise/audit').then(({ recordAuditEvent }) => {
+    recordAuditEvent({ action: 'visibility_change', clientId, detail: 'Portal visibility updated' })
+  })
 }
 
 export interface PortalSnapshot {

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { AppRoute } from '../hooks/useHashRoute'
 import { householdLabel } from '../data/defaults'
 import type { ClientRecord, Plan } from '../types/plan'
+import { loadFirmTheme } from '../enterprise/theme'
 
 interface AppShellProps {
   route: AppRoute
@@ -28,6 +29,7 @@ export function AppShell({
   onSignIn,
   onSignOut,
 }: AppShellProps) {
+  const theme = loadFirmTheme()
   const nav = [
     { id: 'dashboard', label: 'Dashboard', enabled: true },
     { id: 'households', label: 'Households', enabled: true },
@@ -89,7 +91,8 @@ export function AppShell({
     <div className={`app-shell${route.name === 'plan' || route.name === 'present' ? ' app-shell--fit' : ''}`}>
       <aside className="sidebar no-print">
         <button type="button" className="wordmark" onClick={() => onNavigate({ name: 'clients' })}>
-          Goals-First Planning
+          {theme.logoUrl ? <img src={theme.logoUrl} alt="" className="firm-logo" /> : null}
+          {theme.name}
         </button>
         <nav className="sidebar__nav" aria-label="Primary">
           {nav.map((item) => (
@@ -130,7 +133,7 @@ export function AppShell({
       <div className="app-frame">
         <header className="topbar no-print">
           <button type="button" className="wordmark wordmark--mobile" onClick={() => onNavigate({ name: 'clients' })}>
-            Goals-First Planning
+            {theme.name}
           </button>
           <p className="breadcrumb">{crumb}</p>
           <p className="topbar__client">{plan ? householdLabel(plan) : 'Select a household'}</p>
