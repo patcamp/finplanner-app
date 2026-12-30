@@ -36,6 +36,7 @@ export function AppShell({
     { id: 'scenarios', label: 'Scenarios', enabled: Boolean(clientId) },
     { id: 'present', label: 'Present', enabled: Boolean(clientId) },
     { id: 'report', label: 'Reports', enabled: Boolean(clientId) },
+    { id: 'portal', label: 'Client portal', enabled: Boolean(clientId) },
     { id: 'settings', label: 'Settings', enabled: true },
   ] as const
 
@@ -46,6 +47,7 @@ export function AppShell({
     else if ((id === 'plan' || id === 'scenarios') && clientId) onNavigate({ name: 'plan', clientId })
     else if (id === 'present' && clientId) onNavigate({ name: 'present', clientId })
     else if (id === 'report' && clientId) onNavigate({ name: 'report', clientId })
+    else if (id === 'portal' && clientId) onNavigate({ name: 'portal', clientId })
   }
 
   const active = (id: (typeof nav)[number]['id']) => {
@@ -53,6 +55,7 @@ export function AppShell({
     if (id === 'household') return route.name === 'household'
     if (id === 'plan' || id === 'scenarios') return route.name === 'plan'
     if (id === 'report') return route.name === 'report'
+    if (id === 'portal') return route.name === 'portal'
     if (id === 'present') return route.name === 'present'
     if (id === 'settings') return route.name === 'settings'
     return false
@@ -69,7 +72,9 @@ export function AppShell({
             ? 'Present'
             : route.name === 'report'
               ? 'Report'
-              : route.name
+              : route.name === 'portal'
+                ? 'Client portal'
+                : route.name
 
   const crumb =
     route.name === 'clients'

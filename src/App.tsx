@@ -9,6 +9,7 @@ import { HouseholdPage } from './components/HouseholdPage'
 import { PlanWorkspace } from './components/PlanWorkspace'
 import { PresentMode } from './components/PresentMode'
 import { ReportPage } from './components/ReportPage'
+import { ClientPortal } from './components/ClientPortal'
 import { SettingsPage } from './components/SettingsPage'
 import { useClientBook } from './hooks/useClientBook'
 import { useHashRoute } from './hooks/useHashRoute'
@@ -163,7 +164,7 @@ export default function App() {
     const onPlanChange = (next: typeof plan) => store.updatePlan(client.id, next)
 
     if (route.name === 'household') {
-      return <HouseholdPage plan={plan} onPlanChange={onPlanChange} />
+      return <HouseholdPage plan={plan} clientId={client.id} onPlanChange={onPlanChange} />
     }
     if (route.name === 'goals') {
       return <GoalsPage plan={plan} onPlanChange={onPlanChange} />
@@ -181,6 +182,9 @@ export default function App() {
     }
     if (route.name === 'report') {
       return <ReportPage plan={plan} result={result} />
+    }
+    if (route.name === 'portal') {
+      return <ClientPortal plan={plan} clientId={client.id} />
     }
     return (
       <PlanWorkspace

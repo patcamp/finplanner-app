@@ -40,9 +40,11 @@ import type {
   WithdrawalStrategy,
 } from '../types/plan'
 import { NumberField } from './NumberField'
+import { PortalVisibilityPanel } from './PortalVisibilityPanel'
 
 interface HouseholdPageProps {
   plan: Plan
+  clientId: string
   onPlanChange: (plan: Plan) => void
 }
 
@@ -71,7 +73,7 @@ const INCOME_TYPES: Array<{ type: IncomeType; label: string }> = [
   { type: 'other', label: 'Other' },
 ]
 
-export function HouseholdPage({ plan, onPlanChange }: HouseholdPageProps) {
+export function HouseholdPage({ plan, clientId, onPlanChange }: HouseholdPageProps) {
   const [tab, setTab] = useState<SetupTab>('balance')
   const [figures, setFigures] = useState<MeetingFigures | null>(null)
   const primary = primaryMember(plan)
@@ -861,6 +863,7 @@ export function HouseholdPage({ plan, onPlanChange }: HouseholdPageProps) {
           </label>
         </section>
       ) : null}
+      <PortalVisibilityPanel clientId={clientId} />
     </div>
   )
 }

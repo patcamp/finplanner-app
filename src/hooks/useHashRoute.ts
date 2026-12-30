@@ -7,6 +7,7 @@ export type AppRoute =
   | { name: 'plan'; clientId: string }
   | { name: 'present'; clientId: string }
   | { name: 'report'; clientId: string }
+  | { name: 'portal'; clientId: string }
   | { name: 'settings' }
 
 function parseHash(hash: string): AppRoute {
@@ -20,6 +21,7 @@ function parseHash(hash: string): AppRoute {
   if (view === 'goals') return { name: 'goals', clientId }
   if (view === 'present') return { name: 'present', clientId }
   if (view === 'report') return { name: 'report', clientId }
+  if (view === 'portal') return { name: 'portal', clientId }
   return { name: 'plan', clientId }
 }
 

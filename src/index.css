@@ -23,6 +23,7 @@
 .assistant__calc { margin-top: 8px; font-size: 13px; }
 .assistant__calc summary { cursor: pointer; }
 .assistant__calc p { margin: 4px 0; overflow-wrap: anywhere; }
+.check-row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 .assistant__composer input, .assistant-settings input, .assistant-settings select, .memory-list input {
   flex: 1;
   min-width: 0;
