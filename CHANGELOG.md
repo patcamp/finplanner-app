@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.1
+
+- Bundled the Vercel chat function so production can load it, and added a CI check that an unauthenticated request returns 401.
+
 ## 2.4.0
 
 - Added advisor sign-in, firm-scoped Supabase storage, and a Vercel deployment setup that stays on free tiers.
