@@ -10,10 +10,12 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/engine/**/*.ts', 'src/tax/**/*.ts'],
-      exclude: ['**/*.test.ts'],
+      exclude: ['**/*.test.ts', 'src/engine/worker.ts', 'src/engine/trialWorker.ts'],
       thresholds: {
-        lines: 85,
+        lines: 90,
         functions: 80,
+        'src/engine/**': { lines: 90 },
+        'src/tax/**': { lines: 90 },
       },
     },
   },

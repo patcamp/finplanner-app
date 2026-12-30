@@ -48,7 +48,7 @@ import {
 
 export const DEFAULT_TRIALS = 1000
 export const DEFAULT_SEED = 20261220
-const DRIVER_TRIALS = 80
+const DRIVER_TRIALS = 32
 const SEARCH_TRIALS = 1000
 const COMPARISON_TRIALS = 200
 
@@ -394,6 +394,42 @@ interface YearTaxState {
   gains: number
 }
 
+const taxCache = new Map<string, ReturnType<typeof computeAnnualTax>>()
+
+function cachedAnnualTax(input: Parameters<typeof emptyTaxInput>[0]): ReturnType<typeof computeAnnualTax> {
+  const filled = emptyTaxInput(input)
+  const key = [
+    filled.year,
+    filled.filing,
+    filled.age,
+    filled.partnerAge ?? 0,
+    filled.wages.toFixed(2),
+    filled.k1Ordinary.toFixed(2),
+    filled.pension.toFixed(2),
+    filled.socialSecurity.toFixed(2),
+    filled.iraDistributions.toFixed(2),
+    filled.rothConversions.toFixed(2),
+    filled.qcd.toFixed(2),
+    filled.longTermGains.toFixed(2),
+    filled.rentalIncome.toFixed(2),
+    filled.itemize ? 1 : 0,
+    filled.mortgageInterest.toFixed(2),
+    filled.charitableProperty.toFixed(2),
+    filled.saltPaid.toFixed(2),
+    filled.qbi.toFixed(2),
+    filled.state,
+    filled.lawChange,
+    filled.medicarePeople,
+    filled.irmaaLookbackMagi == null ? 'na' : filled.irmaaLookbackMagi.toFixed(2),
+  ].join('|')
+  const hit = taxCache.get(key)
+  if (hit) return hit
+  const computed = computeAnnualTax(filled)
+  if (taxCache.size > 20_000) taxCache.clear()
+  taxCache.set(key, computed)
+  return computed
+}
+
 function taxForYear(
   plan: Plan,
   age: number,
@@ -431,8 +467,7 @@ function taxForYear(
   const mortgage = (plan.liabilities ?? [])
     .filter((item) => item.type === 'mortgage')
     .reduce((sum, item) => sum + Math.max(0, item.balance) * Math.max(0, item.rate ?? 0), 0)
-  const detail = computeAnnualTax(
-    emptyTaxInput({
+  const detail = cachedAnnualTax({
       year,
       yearsFromBase: Math.max(0, year - 2026),
       inflation: plan.assumptions.inflation,
@@ -463,13 +498,11 @@ function taxForYear(
       lawChange: plan.tax.law_change ?? 'current',
       medicarePeople: age >= 65 ? (survivor || !partnerMember(plan) ? 1 : 2) : 0,
       irmaaLookbackMagi: lookbackMagi,
-    }),
-  )
+    })
   const saltPaid = detail.stateTax + detail.nycTax
   const withSalt =
     saltPaid > 0 && (plan.tax.itemize || mortgage > 0 || plan.charitable.daf_annual > 0)
-      ? computeAnnualTax(
-          emptyTaxInput({
+      ? cachedAnnualTax({
             year,
             yearsFromBase: Math.max(0, year - 2026),
             inflation: plan.assumptions.inflation,
@@ -498,8 +531,7 @@ function taxForYear(
             lawChange: plan.tax.law_change ?? 'current',
             medicarePeople: age >= 65 ? (survivor || !partnerMember(plan) ? 1 : 2) : 0,
             irmaaLookbackMagi: lookbackMagi,
-          }),
-        )
+          })
       : detail
   return {
     agi: withSalt.agi,
@@ -799,11 +831,13 @@ function stepYear(
 function projectPath(
   inputs: ResolvedInputs,
   nextReturn: (yearIndex: number) => number,
+  storeDetails = true,
 ): PathResult {
   const years = inputs.longevityAge - inputs.currentAge
   const sleeves = sleevesFromPlan(inputs.plan)
   const values = [sleeveTotal(sleeves)]
   const details: YearDetail[] = []
+  const magiHistory: number[] = []
   let depleted = values[0] <= 0
   let depletionAge: number | null = depleted ? inputs.currentAge : null
   let lifetimeTaxes = 0
@@ -843,9 +877,10 @@ function projectPath(
           age,
           yearIndex,
           annualReturn,
-          yearIndex >= 2 ? details[yearIndex - 2]?.magi ?? null : null,
+          yearIndex >= 2 ? magiHistory[yearIndex - 2] ?? null : null,
         )
-    details.push(detail)
+    magiHistory.push(detail.magi)
+    if (storeDetails) details.push(detail)
     lifetimeTaxes += detail.tax
     irmaaTotal += detail.irmaa
     values.push(detail.ending)
@@ -866,6 +901,23 @@ function projectPath(
   }
 }
 
+function buildShockMatrix(years: number, trials: number, seed: number): number[][] {
+  const rng = createRng(seed)
+  const matrix: number[][] = []
+  for (let trial = 0; trial < trials; trial += 1) {
+    const path: number[] = []
+    for (let year = 0; year < years; year += 1) {
+      path.push(drawNormal(rng))
+    }
+    matrix.push(path)
+  }
+  return matrix
+}
+
+function applyShocks(shocks: number[][], mean: number, volatility: number): number[][] {
+  return shocks.map((path) => path.map((shock) => mean + volatility * shock))
+}
+
 function buildReturnMatrix(
   years: number,
   trials: number,
@@ -873,20 +925,33 @@ function buildReturnMatrix(
   mean: number,
   volatility: number,
 ): number[][] {
-  const rng = createRng(seed)
-  const matrix: number[][] = []
-  for (let trial = 0; trial < trials; trial += 1) {
-    const path: number[] = []
-    for (let year = 0; year < years; year += 1) {
-      path.push(mean + volatility * drawNormal(rng))
-    }
-    matrix.push(path)
-  }
-  return matrix
+  return applyShocks(buildShockMatrix(years, trials, seed), mean, volatility)
 }
 
 function runTrialsFromMatrix(inputs: ResolvedInputs, matrix: number[][]): PathResult[] {
-  return matrix.map((path) => projectPath(inputs, (yearIndex) => path[yearIndex] ?? 0))
+  return matrix.map((path) => projectPath(inputs, (yearIndex) => path[yearIndex] ?? 0, false))
+}
+
+export function runTrialSlice(
+  plan: Plan,
+  trials: number,
+  seed: number,
+  start: number,
+  count: number,
+): Array<{ values: number[]; depleted: boolean }> {
+  const inputs = resolveInputs(plan)
+  const years = inputs.longevityAge - inputs.currentAge
+  const matrix = buildReturnMatrix(
+    years,
+    trials,
+    seed,
+    inputs.assumptions.real_return,
+    inputs.assumptions.volatility,
+  )
+  return matrix.slice(start, start + count).map((path) => {
+    const result = projectPath(inputs, (yearIndex) => path[yearIndex] ?? 0, false)
+    return { values: result.values, depleted: result.depleted }
+  })
 }
 
 function runTrials(inputs: ResolvedInputs, trials: number, seed: number): PathResult[] {
@@ -975,7 +1040,7 @@ export function monteCarloSupportedSpending(
   plan: Plan,
   options: SimulationOptions = {},
 ): SupportedSpendingResult {
-  const trials = options.trials ?? SEARCH_TRIALS
+  const trials = options.trials ?? Math.min(SEARCH_TRIALS, 250)
   const seed = options.seed ?? DEFAULT_SEED
   const inputs = resolveInputs(plan)
   const years = inputs.longevityAge - inputs.currentAge
@@ -1024,7 +1089,7 @@ export function monteCarloSupportedSpending(
     }
   }
 
-  for (let i = 0; i < 14; i += 1) {
+  for (let i = 0; i < 8; i += 1) {
     const mid = (low + high) / 2
     if (shareAt(mid) >= TARGET_FUNDED_SHARE) low = mid
     else high = mid
@@ -1050,23 +1115,20 @@ function extractKeyDrivers(plan: Plan, inputs: ResolvedInputs, seed: number): Ke
     delta: number
   }> = []
 
+  const shocks = buildShockMatrix(years, DRIVER_TRIALS, seed)
   const shareDelta = (up: Plan, down: Plan) => {
-    const matrixUp = buildReturnMatrix(
-      years,
-      DRIVER_TRIALS,
-      seed,
-      up.assumptions.real_return,
-      up.assumptions.volatility,
+    const upYears = Math.max(1, householdHorizonAge(up) - Math.round(primaryMember(up).current_age))
+    const downYears = Math.max(1, householdHorizonAge(down) - Math.round(primaryMember(down).current_age))
+    const upShocks = upYears === years ? shocks : buildShockMatrix(upYears, DRIVER_TRIALS, seed)
+    const downShocks = downYears === years ? shocks : buildShockMatrix(downYears, DRIVER_TRIALS, seed)
+    const upShare = fundedShareForPlan(
+      up,
+      applyShocks(upShocks, up.assumptions.real_return, up.assumptions.volatility),
     )
-    const upShare = fundedShareForPlan(up, matrixUp)
-    const matrixDown = buildReturnMatrix(
-      years,
-      DRIVER_TRIALS,
-      seed,
-      down.assumptions.real_return,
-      down.assumptions.volatility,
+    const downShare = fundedShareForPlan(
+      down,
+      applyShocks(downShocks, down.assumptions.real_return, down.assumptions.volatility),
     )
-    const downShare = fundedShareForPlan(down, matrixDown)
     return Math.abs(upShare - downShare)
   }
 
@@ -1450,7 +1512,7 @@ export function simulatePlan(plan: Plan, options: SimulationOptions = {}): Resul
   const meanEnding =
     endings.reduce((sum, value) => sum + value, 0) / Math.max(1, endings.length)
   const supported = includeSupportedSpending
-    ? monteCarloSupportedSpending(inputs.plan, { trials: Math.min(trials, SEARCH_TRIALS), seed })
+    ? monteCarloSupportedSpending(inputs.plan, { trials: Math.min(trials, 80), seed })
     : {
         amount: 0,
         above_bound: false,
