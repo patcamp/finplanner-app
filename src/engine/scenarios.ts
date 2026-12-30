@@ -175,7 +175,13 @@ export function applyOverrides(plan: Plan, overrides: ScenarioOverrides): Plan {
 
 export function applyScenario(plan: Plan, scenario: Scenario): Plan {
   if (scenario.type === 'base') return clonePlan(plan)
-  return applyOverrides(plan, scenario.overrides)
+  const next = applyOverrides(plan, scenario.overrides)
+  if (scenario.id === 'scenario-move-florida') {
+    next.tax = { ...next.tax, retirement_state: 'fl' }
+    next.assumptions.notes =
+      'At retirement the household becomes Florida residents. New York tax stops and Florida has no income tax.'
+  }
+  return next
 }
 
 export function findScenario(plan: Plan, scenarioId: string): Scenario {

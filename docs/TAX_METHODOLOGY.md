@@ -1,0 +1,21 @@
+# Tax methodology
+
+The projection runs an annual planning computation based on the 2026 federal rules in IRS Rev. Proc. 2025-32, Publication 505, Form 8959, and the CMS 2026 IRMAA tables. State figures follow published NY, NYC, NJ, CT, CA, and MA rate schedules used as planning tables. Florida and Texas have no wage income tax.
+
+## What is modeled
+
+- Filing status: married filing jointly, single, and qualifying surviving spouse. The year of the first death is filed jointly. After that the survivor files single, which is the widow's penalty, unless a dependent child keeps qualifying-surviving-spouse status for two years.
+- Income character: wages, self-employment, K-1 and business income, interest, dividends, short- and long-term gains, IRA distributions, Roth conversions, pensions, rental income net of a 15% depreciation allowance, and taxable Social Security.
+- Deductions: standard deduction versus itemizing, the additional standard deduction for age 65, the temporary senior deduction and its phase-out through 2028, the SALT cap and income phase-down, mortgage interest, charitable gifts with AGI limits and a 0.5% AGI floor, and the section 199A deduction with the wage limit and SSTB phase-in.
+- Taxes: ordinary brackets, 0/15/20% preferential stacking, 3.8% NIIT, AMT with the state-tax add-back, 0.9% Additional Medicare Tax, employee FICA, self-employment tax, New York brackets, the New York pension exclusion, a simplified New York benefit-recapture phase-in, and NYC resident tax.
+- Medicare: IRMAA uses MAGI from two years earlier once the projection has that history. The first two projection years use current-year MAGI.
+- Unindexed thresholds for NIIT, Additional Medicare Tax, and Social Security provisional income shrink in today's dollars as inflation compounds.
+
+## Simplifications
+
+- This is a planning computation, not a filed return. It does not prepare forms, apply every credit, or replace a CPA.
+- Future indexed amounts stay constant in today's dollars. Statutory dollar thresholds that Congress did not index decline in real terms.
+- The Joint Life RMD table is approximated when a spouse is more than 10 years younger.
+- New York supplemental recapture is a phase-in toward tax at the top rate reached, not the full IT-201 recapture worksheet.
+- Charitable carryforwards are tracked inside a year only when the projection passes them forward. The current projection passes the annual gift amounts, not a multi-year carryforward balance.
+- IRMAA in the first two years cannot look back before the plan starts.

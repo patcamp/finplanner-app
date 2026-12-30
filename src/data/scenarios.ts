@@ -104,6 +104,12 @@ export const DEFAULT_SCENARIOS: Scenario[] = [
     type: 'behavioral',
     overrides: { behavioral_case: 'concentrated_drawdown' },
   },
+  {
+    id: 'scenario-move-florida',
+    name: 'Move to Florida at retirement',
+    type: 'what_if',
+    overrides: {},
+  },
 ]
 
 export const COMPARISON_SCENARIO_IDS = [
@@ -130,4 +136,5 @@ export const STRESS_SCENARIO_IDS = [
   'scenario-early-death-primary',
   'scenario-early-death-spouse',
   'scenario-stock-drawdown',
+  'scenario-move-florida',
 ] as const

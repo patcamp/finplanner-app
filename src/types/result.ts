@@ -64,6 +64,14 @@ export interface CashFlowYear {
   qcd: number
   roth_conversion: number
   realized_gains: number
+  agi: number
+  taxable_income: number
+  marginal_rate: number
+  effective_rate: number
+  bracket_headroom: number
+  irmaa_tier: number
+  amt: number
+  filing_status: string
 }
 
 export interface SupportedSpendingResult {
@@ -117,4 +125,6 @@ export interface ResultSummary {
   roth_comparison: StrategyComparisonRow[]
   concentrated_hold_ending: number
   concentrated_diversify_ending: number
+  engine_version: string
+  tax_table_version: string
 }

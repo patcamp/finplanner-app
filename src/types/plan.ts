@@ -41,9 +41,19 @@ export type LiabilityKind = 'mortgage' | 'heloc' | 'sbloc' | 'loan' | 'other'
 
 export type InsuranceOwner = AccountOwner | 'ilit'
 
-export type FilingStatus = 'married_joint' | 'single'
+export type FilingStatus = 'married_joint' | 'single' | 'qualifying_surviving_spouse'
 
-export type StateTaxPreset = 'none' | 'ny_nyc' | 'custom'
+export type StateTaxPreset =
+  | 'none'
+  | 'ny_nyc'
+  | 'ny'
+  | 'nj'
+  | 'ct'
+  | 'ca'
+  | 'ma'
+  | 'fl'
+  | 'tx'
+  | 'custom'
 
 export type TaxBasis = 'after_tax' | 'before_tax'
 
@@ -201,6 +211,12 @@ export interface TaxSettings {
   state_ordinary_rate: number
   state_ltcg_rate: number
   display_basis: TaxBasis
+  /** State used after retirement if the household changes residency. */
+  retirement_state?: StateTaxPreset
+  itemize: boolean
+  mortgage_interest: number
+  charitable_cash: number
+  law_change: 'current' | 'salt_reverts_2030' | 'top_rate_396'
 }
 
 export interface WithdrawalSettings {

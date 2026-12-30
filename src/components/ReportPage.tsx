@@ -21,6 +21,7 @@ interface ReportPageProps {
 
 export function ReportPage({ plan, result }: ReportPageProps) {
   const [rows, setRows] = useState<Array<{ name: string; result: ResultSummary }>>([])
+  const [strategyRows, setStrategyRows] = useState<ResultSummary['withdrawal_comparison']>([])
   const goal = retirementGoal(plan)
 
   useEffect(() => {
@@ -37,6 +38,11 @@ export function ReportPage({ plan, result }: ReportPageProps) {
       }),
     ).then((next) => {
       if (!cancelled) setRows(next)
+    })
+    simulatePlanAsync(plan, { includeDrivers: false, includeComparisons: true }).then((summary) => {
+      if (!cancelled) {
+        setStrategyRows([...summary.withdrawal_comparison, ...summary.roth_comparison])
+      }
     })
     return () => {
       cancelled = true
@@ -70,6 +76,8 @@ export function ReportPage({ plan, result }: ReportPageProps) {
           </div>
           <p className="report__basis">
             Today&apos;s dollars · {plan.tax.display_basis === 'before_tax' ? 'Before tax' : 'After tax'}
+            <br />
+            Seed {result.seed} · Engine {result.engine_version} · Tax tables {result.tax_table_version}
           </p>
         </header>
         <p className="eyebrow">Goal</p>
@@ -139,6 +147,12 @@ export function ReportPage({ plan, result }: ReportPageProps) {
             ))}
           </tbody>
         </table>
+        <h3>Tax summary</h3>
+        <p>
+          Lifetime taxes on the straight-line path are about {formatMoney(result.lifetime_taxes)}.
+          The first retirement year shows AGI {formatMoney(result.cash_flow.find((row) => row.age === result.retirement_age)?.agi ?? 0)},
+          with {formatMoney(result.cash_flow.find((row) => row.age === result.retirement_age)?.bracket_headroom ?? 0)} of room left in the current ordinary bracket.
+        </p>
         <h3>Withdrawal and Roth comparison</h3>
         <table className="data-table data-table--dense">
           <thead>
@@ -150,7 +164,7 @@ export function ReportPage({ plan, result }: ReportPageProps) {
             </tr>
           </thead>
           <tbody>
-            {[...result.withdrawal_comparison, ...result.roth_comparison].map((row) => (
+            {[...(strategyRows.length > 0 ? strategyRows : [...result.withdrawal_comparison, ...result.roth_comparison])].map((row) => (
               <tr key={row.id}>
                 <td>{row.name}</td>
                 <td>{formatMoney(row.lifetime_taxes)}</td>
