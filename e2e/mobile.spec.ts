@@ -33,7 +33,7 @@ test('mobile routes stay within the viewport and pass axe', async ({ page }) => 
   for (const route of routes) {
     await page.goto(route)
     if (route.endsWith('/plan')) await page.getByTestId('plan-supported-spending').waitFor({ timeout: 120_000 })
-    if (route.endsWith('/present')) await page.getByText('Planning conversation').waitFor({ timeout: 120_000 })
+    if (route.endsWith('/present')) await page.locator('.present h1').waitFor({ timeout: 120_000 })
     if (route.endsWith('/report')) await page.getByRole('button', { name: 'Share summary' }).waitFor({ timeout: 120_000 })
     await noHorizontalOverflow(page)
     const scan = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()
